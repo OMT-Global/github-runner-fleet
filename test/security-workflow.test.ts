@@ -12,9 +12,9 @@ function expectCodeqlPins(rgSecuritySteps: WorkflowStep[]) {
     .filter((uses): uses is string => uses?.startsWith("github/codeql-action/") ?? false)
     .map((uses) => uses.split("@")[1]);
   expect(codeqlActionVersions).toEqual([
-    "33d7b85da1a04171e211befe2c739303b9a4c066",
-    "33d7b85da1a04171e211befe2c739303b9a4c066",
-    "33d7b85da1a04171e211befe2c739303b9a4c066"
+    "915412ff23e8b7659517e607487dbeae018f2934",
+    "915412ff23e8b7659517e607487dbeae018f2934",
+    "915412ff23e8b7659517e607487dbeae018f2934"
   ]);
 
   const codeqlSteps = rgSecuritySteps.filter((step): step is { uses: string } =>
@@ -24,7 +24,7 @@ function expectCodeqlPins(rgSecuritySteps: WorkflowStep[]) {
   expect(codeqlVersions).toHaveLength(3);
   expect(new Set(codeqlVersions)).toEqual(
     new Set([
-      "33d7b85da1a04171e211befe2c739303b9a4c066"
+      "915412ff23e8b7659517e607487dbeae018f2934"
     ])
   );
   expect(codeqlSteps.map((step) => step.uses?.split("@")[0])).toEqual([
@@ -98,7 +98,7 @@ describe("security and reusable workflows", () => {
     });
     expect(workflow.jobs.scorecard["runs-on"]).toBe("ubuntu-latest");
     expect(String(JSON.stringify(workflow))).toContain(
-      "ossf/scorecard-action@v2.5.0"
+      "ossf/scorecard-action@v2.6.0"
     );
     expect(String(JSON.stringify(workflow))).toContain("publish_results");
   });
