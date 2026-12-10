@@ -57,7 +57,7 @@ describe("release workflow", () => {
     expect(
       steps.some((step) => step.uses === "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab")
     ).toBe(true);
-    expect(steps.some((step) => step.uses === "anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610")).toBe(true);
+    expect(steps.some((step) => step.uses === "anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56")).toBe(true);
     expect(
       steps.some((step) => step.uses === "actions/attest-build-provenance@v4")
     ).toBe(true);
