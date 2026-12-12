@@ -2,8 +2,27 @@
 
 Merging a source PR does not publish a release. `Release Image` accepts only an
 explicit workflow dispatch from `main`. Release publication, image promotion and
-any rollout require their own operator authorization; #229 is not completed by
-this source change. The separate access and live-pool issues stay open.
+any rollout require their own operator authorization. Verify live deployments
+and access separately from image publication.
+
+## Published Linux image
+
+The [v0.2.3 release](https://github.com/OMT-Global/github-runner-fleet/releases/tag/v0.2.3)
+was published on November 19, 2026 from
+[`cca08b8`](https://github.com/OMT-Global/github-runner-fleet/commit/cca08b8fd32f75d60404396ab2c7452aae4d9ebb).
+The [release job](https://github.com/OMT-Global/github-runner-fleet/actions/runs/44623935742/job/135912648070)
+verified the signature, SBOM and source-bound SLSA provenance, ran the image
+on `linux/amd64` and `linux/arm64`, then promoted the verified index to
+`ghcr.io/omt-global/github-runner-fleet:0.2.3`. The index digest was
+`sha256:6c5ce4dc5cf4e1f5577180396333d527d1fba5307929f0e19d06dea61a607b5e`.
+
+Use `config/pools.yaml` and `config/linux-docker-runners.yaml` as the inputs for
+Synology and Linux Docker respectively. Both must reference the same lowercase
+repository with the version from `package.json`. Generate Compose files and
+project manifests locally. The snapshot files under `test/` contain examples
+for renderer tests only.
+
+## Runner version
 
 The canonical Actions Runner version is `.runner-version`. `.runner-checksums`
 holds the SHA-256 of every runner archive the fleet deploys for that version; the
