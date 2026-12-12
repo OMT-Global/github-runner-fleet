@@ -21,10 +21,11 @@ Put the listener behind an authenticated TLS reverse proxy. Do not expose the No
 
 - Pool routes are derived from `config/pools.yaml`; operator-supplied label lists cannot bypass the configured fleet boundary.
 - `queued` immediately enters the same min/max/threshold decision primitive used by polling and applies the updated Synology project.
-- `completed` re-queries GitHub queue depth and observes the configured cooldown before scale-down. It drains removed slots before applying the smaller project.
+- The receiver acknowledges matching `in_progress` and `completed` deliveries with HTTP 202 and `none`. It records them for freshness and deduplication without querying the queue, draining a runner, or applying a project.
+- Only the scheduled `pnpm scale` controller scales down. It checks the current queue and cooldown, then drains retiring slots before applying the smaller project. A completed job may already have been replaced by another job when its webhook arrives.
 - Actuations are serialized so concurrent webhook deliveries cannot overwrite pool size changes.
 - Delivery IDs are persisted atomically with a 24-hour TTL and a 2,048-entry bound. The `(job ID, action)` tuple is the fallback when a delivery header is absent, so `queued`, `in_progress`, and `completed` for one job remain distinct.
-- A delivery is recorded only after successful actuation. GitHub can safely retry a `500` response.
+- When a delivery requests scale-up, it is recorded only after the controller succeeds. GitHub can safely retry a `500` response.
 
 Run `pnpm scale` on the normal polling schedule even when the receiver is healthy. `pnpm doctor` reads the state file and warns when the last accepted event is older than `AUTOSCALE_POLL_INTERVAL_SECONDS` (300 seconds by default).
 
