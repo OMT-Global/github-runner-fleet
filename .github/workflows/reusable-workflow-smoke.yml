@@ -3,31 +3,65 @@ name: Reusable Workflow Caller Smoke
 on:
   workflow_call:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/reusable-workflow-smoke.yml'
+      - 'test/reusable-workflow-contract.test.ts'
+      - 'test/fixtures/reusable-workflow.Dockerfile'
+      - 'docs/workflow-cookbook.md'
 
 permissions:
   contents: read
 
 jobs:
+  published-ref:
+    if: >-
+      github.event_name != 'pull_request_target' &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.actor != 'dependabot[bot]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify the documented release still resolves to the reviewed commit
+        env:
+          RELEASE_TAG: v0.2.3
+          RELEASE_SHA: cca08b8fd32f75d60404396ab2c7452aae4d9ebb
+        run: |
+          set -euo pipefail
+          actual="$(git ls-remote --exit-code https://github.com/OMT-Global/github-runner-fleet.git "refs/tags/$RELEASE_TAG" | cut -f1)"
+          if [[ "$actual" != "$RELEASE_SHA" ]]; then
+            echo "::error::$RELEASE_TAG resolved to $actual instead of $RELEASE_SHA"
+            exit 1
+          fi
+
   ci:
-    uses: ./.github/workflows/rg-ci.yml
+    needs: published-ref
+    uses: OMT-Global/github-runner-fleet/.github/workflows/rg-ci.yml@cca08b8fd32f75d60404396ab2c7452aae4d9ebb # v0.2.3
     with:
       runner-class: hosted
 
   security:
+    needs: published-ref
     permissions:
       contents: read
       actions: read
       pull-requests: read
       security-events: write
-    uses: ./.github/workflows/rg-security.yml
+    uses: OMT-Global/github-runner-fleet/.github/workflows/rg-security.yml@cca08b8fd32f75d60404396ab2c7452aae4d9ebb # v0.2.3
     with:
       enable-dependency-review: false
       enforce-osv: false
 
   release:
+    needs: published-ref
+    # The published workflow declares these scopes even in build-only mode.
     permissions:
       contents: read
-    uses: ./.github/workflows/rg-release.yml
+      packages: write
+      id-token: write
+      attestations: write
+    uses: OMT-Global/github-runner-fleet/.github/workflows/rg-release.yml@cca08b8fd32f75d60404396ab2c7452aae4d9ebb # v0.2.3
     with:
       image-ref: local/reusable-workflow-smoke:${{ github.sha }}
       dockerfile: test/fixtures/reusable-workflow.Dockerfile

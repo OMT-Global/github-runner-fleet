@@ -12,9 +12,9 @@ fail closed. To bump the runner, update `.runner-version` and append the output 
 `pnpm runner-release-manifest -- --checksums`; CI fails if any deployed asset of
 the canonical version lacks a digest. A build packages both files into `dist` so
 the compiled reader does not depend on a source checkout.
-An explicit environment override still wins: this change deliberately does not
-clear the stale protected example override or expand permissions on the standalone
-reusable-release smoke caller.
+An explicit environment override still wins. Check it against the canonical
+version before deployment. The [published caller smoke](workflow-cookbook.md#reusable-org-workflows)
+only builds a test image and cannot substitute for release verification.
 
 ## Publication transaction
 
