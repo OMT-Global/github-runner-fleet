@@ -168,7 +168,7 @@ pnpm reconcile-github-access -- --config config/pools.yaml --env .env --apply
 
 The reconciliation is intentionally additive only. It fails closed on group-policy drift, repository redirects, and unexpected access; it never removes repositories or changes runner-group visibility/public-repository policy.
 
-6. Render the compose file:
+6. Render the Compose file from the current configuration. The repository root has no default Compose file. Keep generated files local and render them again after a config or release change.
 
 ```bash
 pnpm render-compose -- --config config/pools.yaml --env .env --output docker-compose.generated.yml
@@ -178,15 +178,7 @@ The sample config uses `architecture: auto`, which lets Docker pull the native i
 
 If you set `resources.cpus` or `resources.pidsLimit`, `validate-config` and `render-compose` will warn because many Synology kernels reject Docker NanoCPUs, CPU CFS quotas, and PID cgroup limits. The sample config omits both limits for that reason.
 
-7. Build the runner image:
-
-```bash
-./scripts/build-image.sh ghcr.io/your-org/github-runner-fleet:0.2.3 --push
-```
-
-When `--push` is used without an explicit `--platform`, the helper now defaults to `linux/amd64,linux/arm64` so the same tag works across Intel and ARM Synology models. A single-arch tag combined with the wrong `platform` or `architecture` setting will fail at startup with `Exec format error`.
-
-Before you deploy a pushed tag, validate that the configured image tag is actually present in GHCR:
+7. Check the configured image against the [verified release](docs/release-recovery.md#published-linux-image). Synology and Linux Docker use the same published multi-architecture image. The following command checks that the tag exists in GHCR. See the release record for signature and attestation evidence.
 
 ```bash
 pnpm validate-image -- --config config/pools.yaml --env .env

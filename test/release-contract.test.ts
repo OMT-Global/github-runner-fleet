@@ -2,6 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { describe, expect, test } from "vitest";
+import { renderCompose } from "../src/lib/compose.js";
+import { loadConfig } from "../src/lib/config.js";
+import { renderLinuxDockerCompose } from "../src/lib/linux-docker-compose.js";
+import { loadLinuxDockerConfig } from "../src/lib/linux-docker-config.js";
+import { buildLinuxDockerInstallPlan } from "../src/lib/linux-docker-install.js";
+import { buildSynologyInstallPlan } from "../src/lib/synology-install.js";
+import { deploymentEnvFixture } from "./fixtures/rendered-artifacts.js";
 
 describe("release contract", () => {
   test.each(["pools.yaml", "linux-docker-runners.yaml"])(
@@ -17,24 +24,44 @@ describe("release contract", () => {
     }
   );
 
-  test("keeps the package version aligned with the configured image tag", () => {
-    const packageJson = JSON.parse(
-      fs.readFileSync(path.resolve("package.json"), "utf8")
-    ) as { version: string };
-    const config = YAML.parse(
-      fs.readFileSync(path.resolve("config/pools.yaml"), "utf8")
-    ) as {
-      image: {
-        tag: string;
-      };
-    };
-    const linuxConfig = YAML.parse(
-      fs.readFileSync(path.resolve("config/linux-docker-runners.yaml"), "utf8")
-    ) as { image: { tag: string } };
+  test("renders the release image for every configured Linux runner slot", () => {
+    const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    const repository = "ghcr.io/omt-global/github-runner-fleet";
+    const env = deploymentEnvFixture();
+    const synology = loadConfig("config/pools.yaml", env);
+    const linux = loadLinuxDockerConfig("config/linux-docker-runners.yaml", env);
+    const plans = [
+      {
+        config: synology,
+        plan: buildSynologyInstallPlan(synology, env, renderCompose(synology, env))
+      },
+      {
+        config: linux,
+        plan: buildLinuxDockerInstallPlan(linux, env, renderLinuxDockerCompose(linux, env))
+      }
+    ];
 
-    expect(packageJson.version).toBe(config.image.tag);
-    expect(linuxConfig.image.tag).toBe(config.image.tag);
-    expect(fs.existsSync(path.resolve("docker-compose.yml"))).toBe(false);
+    for (const { config, plan } of plans) {
+      expect(config.image).toEqual({ repository, tag: version });
+      const { services } = YAML.parse(plan.composeContent) as {
+        services: Record<string, { image: string; environment: { FLEET_POOL_KEY: string } }>;
+      };
+      const slots = Object.values(services);
+      expect(slots.length).toBeGreaterThan(0);
+      for (const service of slots) {
+        expect(service.image).toBe(`${repository}:${version}`);
+      }
+      const expectedPools = config.pools.flatMap(({ key, size }) => Array(size).fill(key));
+      expect(slots.map(({ environment }) => environment.FLEET_POOL_KEY).sort())
+        .toEqual(expectedPools.sort());
+    }
+  });
+
+  test("keeps implicit Compose files out of the repository root", () => {
+    const defaults = fs.readdirSync(".").filter((name) =>
+      /^(docker-)?compose(\.override)?\.ya?ml$/i.test(name)
+    );
+    expect(defaults).toEqual([]);
   });
 
   test("documents verification-only recovery without replacing an existing tag", () => {
