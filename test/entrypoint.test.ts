@@ -76,10 +76,7 @@ describe("runner entrypoint", () => {
     );
 
     expect(script).toContain("verify_docker_api_compatibility()");
-    expect(script).toContain('DOCKER_MIN_SERVER_API_VERSION:-1.44');
-    expect(script).toContain("client_version={{.Client.Version}}");
-    expect(script).toContain("server_api={{.Server.APIVersion}}");
-    expect(script).toContain("Docker compatibility preflight failed");
+    expect(script).toContain("run_runner_job_bash /usr/local/bin/verify-docker-api.sh");
     expect(script.lastIndexOf("verify_docker_api_compatibility")).toBeLessThan(
       script.lastIndexOf("prepare_runner_home")
     );
