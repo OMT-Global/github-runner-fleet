@@ -66,10 +66,20 @@ jobs:
       image-ref: ghcr.io/omt-global/example:${{ github.ref_name }}
 ```
 
-`rg-security`, `rg-release`, and `rg-ci` use GitHub-hosted runners in this source version. Leave `runner-class` at its `hosted` default, especially when calling an older published ref. The revised `rg-ci` accepts `shell-safe-public` only as a compatibility alias for hosted execution. Reference an exact
-published release tag. The `v0.2.3` contract becomes consumable after its verified
-release is published; do not point consumers at a branch or a moving compatibility
-tag.
+The [v0.2.3 release](https://github.com/OMT-Global/github-runner-fleet/releases/tag/v0.2.3)
+points to `cca08b8fd32f75d60404396ab2c7452aae4d9ebb`. For an immutable reference,
+replace `@v0.2.3` with `@cca08b8fd32f75d60404396ab2c7452aae4d9ebb` in each call.
+Keep `runner-class: hosted` for public repositories. The published version predates
+the change that made `shell-safe-public` an alias for hosted execution.
+
+The [published caller smoke](../.github/workflows/reusable-workflow-smoke.yml)
+checks the tag against this commit and calls all three workflows by SHA on
+GitHub-hosted runners. It runs on changes to the example or smoke contract
+in same-repository PRs from contributors, or by manual dispatch. The release
+job builds a scratch fixture with `publish: false`. GitHub still requires the
+caller to grant the published release workflow's declared permissions. No
+registry credentials or other inherited secrets are needed. The separate
+[CI workflow](../.github/workflows/ci.yml) tests local workflow changes.
 
 Every external action inside these workflows is pinned to a full commit SHA. The
 human-readable version comments are maintained by Dependabot, but the resolved
