@@ -42,7 +42,7 @@ describe("runner version helpers", () => {
   });
 
   test("reads the canonical disabled-update runner version", () => {
-    expect(readCanonicalRunnerVersion()).toBe("2.338.2");
+    expect(readCanonicalRunnerVersion()).toBe("2.339.0");
   });
 
   test("computes whole days since the latest runner release", () => {

@@ -4,6 +4,12 @@
 # Regenerate with `pnpm runner-release-manifest -- --checksums` and keep an
 # entry for every asset of the version in .runner-version.
 
+# v2.339.0 (2026-12-10)
+f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599  actions-runner-linux-x64-2.339.0.tar.gz
+e129f0ffb318df105d5bfe077981e1e064fda500be5e9f115574f490d0e21429  actions-runner-linux-arm64-2.339.0.tar.gz
+663c02b9a236af59c56083952e19e0e8a92db6118f6dd6bb57f65bb40085d1a0  actions-runner-osx-arm64-2.339.0.tar.gz
+49e22434985b55afba13e17301bdb2a67eee043f5528f65f261a6e7dda2bfded  actions-runner-win-x64-2.339.0.zip
+
 # v2.338.2 (2026-10-26)
 baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  actions-runner-linux-x64-2.338.2.tar.gz
 670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945  actions-runner-linux-arm64-2.338.2.tar.gz
