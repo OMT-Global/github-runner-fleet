@@ -138,7 +138,7 @@ verify_docker_cli() {
     "${IMAGE_REF}" \
     -lc '
       set -Eeuo pipefail
-      docker version --format "client_version={{.Client.Version}} client_api={{.Client.APIVersion}} server_version={{.Server.Version}} server_api={{.Server.APIVersion}}"
+      /usr/local/bin/verify-docker-api.sh
       build_dir="$(mktemp -d)"
       printf "docker-api-smoke\n" > "${build_dir}/marker"
       printf "FROM scratch\nCOPY marker /marker\n" > "${build_dir}/Dockerfile"
