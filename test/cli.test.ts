@@ -1,8 +1,11 @@
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { main } from "../src/cli.js";
+import * as commands from "../src/lib/process.js";
+import YAML from "yaml";
 
 const tempPaths: string[] = [];
 
@@ -255,71 +258,101 @@ describe("cli integration", () => {
     );
   });
 
-  test("dry-runs Linux pool reconciliation without draining or writing state", async () => {
-    const fixture = createCliFixture();
-    const statePath = path.join(fixture.directory, "reconcile.json");
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify([
-              { id: 41, metadata: { container: { tags: ["0.1.9"] } } }
-            ])
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify([
-              { id: 42, metadata: { container: { tags: ["0.1.9"] } } }
-            ])
-        })
-    );
+  describe("Linux pool reconciliation", () => {
+    afterEach(() => vi.unstubAllGlobals());
 
-    const result = await invokeCli([
-      "reconcile-linux-pool",
-      "--plane",
-      "both",
-      "--env",
-      fixture.envPath,
-      "--config",
-      fixture.synologyConfigPath,
-      "--linux-config",
-      fixture.linuxConfigPath,
-      "--state",
-      statePath,
-      "--dry-run",
-      "--format",
-      "json"
-    ]);
+    test("dry-run verifies the exact release but never reaches a host or runner", async () => {
+      const { args, state, events, digest } = reconcileFixture();
+      const result = await invokeCli([...args, "--dry-run"]);
 
-    expect(result.error).toBeUndefined();
-    expect(JSON.parse(result.stdout)).toEqual({
-      statePath,
-      results: [
-        expect.objectContaining({
-          plane: "synology",
-          imageRef: "ghcr.io/example/github-runner-fleet:0.1.9",
-          versionId: 41,
-          status: "would-apply",
-          dryRun: true
-        }),
-        expect.objectContaining({
-          plane: "linux-docker",
-          imageRef: "ghcr.io/example/github-runner-fleet:0.1.9",
-          versionId: 42,
-          status: "would-apply",
-          dryRun: true
-        })
-      ]
+      expect(result.error).toBeUndefined();
+      expect(JSON.parse(result.stdout).results).toEqual(
+        ["synology", "linux-docker"].map((plane) => expect.objectContaining({
+          plane, imageRef: "ghcr.io/example/github-runner-fleet:0.1.9",
+          versionId: 41, digest, status: "would-apply", dryRun: true
+        }))
+      );
+      expect(events).toEqual(["verify"]);
+      expect(fs.existsSync(state)).toBe(false);
     });
-    expect(fs.existsSync(statePath)).toBe(false);
-  });
 
+    test("waits for busy runners, applies frozen digest plans and skips duplicate signals", async () => {
+      const { args, state, events, digest, plans, pinnedRef, synologyConfigPath } = reconcileFixture();
+      const original = fs.readFileSync(synologyConfigPath, "utf8");
+      const result = await invokeCli(args);
+
+      expect(result.error).toBeUndefined();
+      expect(JSON.parse(result.stdout).results.map((r: any) => r.status)).toEqual(["applied", "applied"]);
+      expect(events).toEqual([
+        "verify", "pull-synology", "pull-linux", "busy", "idle", "cordon",
+        "apply-synology", "apply-linux"
+      ]);
+      expect(plans).toHaveLength(2);
+      for (const plan of plans) {
+        const services = YAML.parse(plan.composeContent).services;
+        expect(Object.values(services).map((service: any) => service.image)).toEqual([pinnedRef]);
+        expect(plan.deploymentScript).toContain("up -d --force-recreate");
+        expect(plan.deploymentScript).not.toContain("--remove-orphans");
+      }
+      const saved = fs.readFileSync(state, "utf8");
+      expect(JSON.parse(saved).planes).toMatchObject({
+        synology: { digest, versionId: 41 },
+        "linux-docker": { digest, versionId: 41 }
+      });
+      events.length = 0;
+      fs.writeFileSync(synologyConfigPath, original);
+      const duplicate = await invokeCli(args);
+      expect(duplicate.error).toBeUndefined();
+      expect(JSON.parse(duplicate.stdout).results.map((r: any) => r.status)).toEqual(["current", "current"]);
+      expect(events).toEqual(["verify"]);
+      expect(fs.readFileSync(state, "utf8")).toBe(saved);
+    });
+
+    test.each([
+      ["missing digest", "no valid SHA-256", []],
+      ["missing release", "HTTP 404", []],
+      ["draft release", "published stable release", []],
+      ["wrong tag", "does not match release source", []],
+      ["failed proof", "provenance verification failed", ["verify"]],
+      ["failed pull", "pull failed", ["verify", "pull-synology", "pull-linux"]]
+    ] as const)("refuses %s before draining either plane, even with --force", async (failure, error, expected) => {
+      const { args, state, events } = reconcileFixture(failure);
+      const result = await invokeCli([...args, "--force"]);
+      expect(result.error).toBeInstanceOf(Error);
+      expect(String(result.error)).toContain(error);
+      expect(events).toEqual(expected);
+      expect(fs.existsSync(state)).toBe(false);
+      expect(fs.existsSync(`${state}.lock`)).toBe(false);
+    });
+
+    test("refuses conflicting releases across planes before any remote action", async () => {
+      const { args, events, linuxConfigPath } = reconcileFixture();
+      fs.writeFileSync(linuxConfigPath, fs.readFileSync(linuxConfigPath, "utf8").replace("0.1.9", "0.1.8"));
+      expect(String((await invokeCli(args)).error)).toContain("same release image");
+      expect(events).toEqual([]);
+    });
+
+    test("an ownerless lock cannot be stolen between directory creation and PID write", async () => {
+      const { args, state, events } = reconcileFixture();
+      fs.mkdirSync(`${state}.lock`);
+      expect(String((await invokeCli(args)).error)).toContain("reconcile lock exists");
+      expect(fs.existsSync(`${state}.lock`)).toBe(true);
+      expect(events).toEqual([]);
+    });
+
+    test.each([
+      ["unknown busy", "cannot establish drain safety"],
+      ["returned runner", "still registered after drain"],
+      ["timed out", "timed out draining"]
+    ])("does not recreate a pool with an unsafe drain (%s)", async (failure, error) => {
+      const { args, state, events, plans } = reconcileFixture(failure);
+      const result = await invokeCli([...args, "--plane", "synology", "--timeout", failure === "timed out" ? "0" : "1"]);
+      expect(String(result.error)).toContain(error);
+      expect(events).not.toContain("pull-linux");
+      expect(plans).toHaveLength(0);
+      expect(fs.existsSync(state)).toBe(false);
+    });
+  });
   test("builds a token rotation dry-run plan after validating the replacement PAT", async () => {
     const fixture = createCliFixture();
     const fetchMock = vi
@@ -2322,6 +2355,113 @@ async function withEnv<T>(
       }
     }
   }
+}
+
+function reconcileFixture(failure = "") {
+  const fixture = createCliFixture();
+  const state = path.join(fixture.directory, "reconcile.json");
+  const args = [
+    "reconcile-linux-pool", "--env", fixture.envPath, "--config", fixture.synologyConfigPath,
+    "--linux-config", fixture.linuxConfigPath, "--state", state, "--interval", "0", "--format", "json"
+  ];
+  const digest = "sha256:" + "a".repeat(64);
+  const source = "b".repeat(40);
+  const pinnedRef = `ghcr.io/example/github-runner-fleet@${digest}`;
+  const events: string[] = [];
+  const plans: Array<{ composeContent: string; deploymentScript: string }> = [];
+  const json = (payload: unknown, status = 200) => ({
+    ok: status < 400, status, text: async () => JSON.stringify(payload)
+  });
+  const runner = { name: "synology-private-runner-01", id: 301, status: "online" };
+  let poll = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
+    if (url.includes("/packages/container/")) {
+      return json([{
+        id: 41, name: failure === "missing digest" ? "invalid" : digest,
+        metadata: { container: { tags: ["0.1.9"] } }
+      }]);
+    }
+    if (url.endsWith("/releases/tags/v0.1.9")) {
+      if (failure === "missing release") return json({}, 404);
+      return json({
+        tag_name: "v0.1.9", draft: failure === "draft release", prerelease: false,
+        target_commitish: source, published_at: "2026-03-28T12:00:00Z",
+        html_url: "https://github.com/Example/github-runner-fleet/releases/tag/v0.1.9"
+      });
+    }
+    if (url.endsWith("/git/ref/tags/v0.1.9")) {
+      return json({
+        ref: "refs/tags/v0.1.9",
+        object: { type: "commit", sha: failure === "wrong tag" ? "c".repeat(40) : source }
+      });
+    }
+    if (url.includes("/runner-groups?")) {
+      return json({ runner_groups: [{ id: 7, name: "synology-private" }, { id: 8, name: "linux-private" }] });
+    }
+    if (url.includes("/runner-groups/7/runners?") && ++poll <= 2) {
+      const busy = poll === 1;
+      events.push(busy ? "busy" : "idle");
+      return json({ runners: [{ ...runner, busy: failure === "unknown busy" ? undefined : busy }] });
+    }
+    if (init?.method === "DELETE" && url.endsWith("/actions/runners/301")) {
+      events.push("cordon");
+      return json({}, 204);
+    }
+    if (url.includes("/actions/runners?") && failure === "returned runner") {
+      return json({ runners: [{ ...runner, busy: true }] });
+    }
+    if (url.includes("/runners?")) return emptyRunnerInventory();
+    throw new Error(`unexpected API call: ${url}`);
+  }));
+
+  vi.spyOn(commands, "runBoundedCommand").mockImplementation((command, argv, errorPrefix, options) => {
+    if (command === "gh") {
+      events.push("verify");
+      expect(argv).toEqual([
+        "attestation", "verify", `oci://${pinnedRef}`, "--hostname", "github.com",
+        "--repo", "Example/github-runner-fleet",
+        "--signer-workflow", "Example/github-runner-fleet/.github/workflows/release-image.yml",
+        "--source-ref", "refs/heads/main", "--source-digest", source,
+        "--predicate-type", "https://slsa.dev/provenance/v1", "--deny-self-hosted-runners"
+      ]);
+      if (failure === "failed proof") throw new Error(errorPrefix);
+    } else if (command === "python3") {
+      const plan = JSON.parse(options!.input!);
+      if (plan.pullOnly) {
+        expect(plan).not.toHaveProperty("composeContent");
+        expect(plan).not.toHaveProperty("envFileContent");
+        expect(plan.deploymentScript).toContain(`docker pull '${pinnedRef}'`);
+        events.push("pull-synology");
+        // Editing a config after verification must never change this deployment.
+        if (!failure) {
+          execFileSync("python3", ["-I", "-B", "test/fixtures/synology-pull.py"], {
+            input: options!.input, stdio: ["pipe", "pipe", "pipe"]
+          });
+          const before = fs.readFileSync(fixture.synologyConfigPath, "utf8");
+          fs.writeFileSync(fixture.synologyConfigPath, before.replace("0.1.9", "0.1.8"));
+        }
+      } else {
+        events.push("apply-synology");
+        plans.push(plan);
+      }
+      return '{"ok":true}';
+    } else if (command === "ssh" && argv.at(-1)?.includes("docker pull")) {
+      events.push("pull-linux");
+      expect(argv.at(-1)).toContain(pinnedRef);
+      if (failure === "failed pull") throw new Error("pull failed");
+    } else if (command === "scp") {
+      plans.push({
+        composeContent: fs.readFileSync(argv.at(-4)!, "utf8"),
+        deploymentScript: fs.readFileSync(argv.at(-2)!, "utf8")
+      });
+    } else if (command === "ssh" && argv.at(-1)?.includes("./deploy-linux-docker.sh")) {
+      events.push("apply-linux");
+    } else if (command !== "ssh") {
+      throw new Error(`unexpected command: ${command}`);
+    }
+    return "";
+  });
+  return { ...fixture, args, state, events, digest, pinnedRef, plans };
 }
 
 function emptyRunnerInventory() {

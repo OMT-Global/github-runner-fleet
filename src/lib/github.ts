@@ -62,6 +62,7 @@ export interface GitHubWorkflowJob {
 
 export interface GitHubContainerImageVersion {
   imageRef: string;
+  digest?: string;
   owner: string;
   packageName: string;
   tag: string;
@@ -1179,14 +1180,15 @@ export async function verifyContainerImageTag(
     let sawPackage = false;
 
     for (let page = 1; page <= 10; page += 1) {
-      const response = await fetchImpl(
+      const response = await githubRequest(
         `${trimApiUrl(apiUrl)}/${ownerType}/${parsed.owner}/packages/container/${encodeURIComponent(
           parsed.packageName
         )}/versions?per_page=100&page=${page}`,
         {
           method: "GET",
           headers: buildGitHubApiHeaders(token)
-        }
+        },
+        fetchImpl
       );
 
       const body = await response.text();
@@ -1218,6 +1220,7 @@ export async function verifyContainerImageTag(
             packageName: parsed.packageName,
             tag: parsed.tag,
             versionId: version.id,
+            digest: version.digest,
             updatedAt: version.updatedAt,
             ownerType
           };
@@ -1295,9 +1298,10 @@ function parseGhcrImageRef(
 function parseContainerPackageVersions(
   body: string,
   imageRef: string
-): Array<{ id: number; updatedAt?: string; tags: string[] }> {
+): Array<{ id: number; digest?: string; updatedAt?: string; tags: string[] }> {
   const payload = JSON.parse(body) as Array<{
     id?: number;
+    name?: string;
     updated_at?: string;
     metadata?: {
       container?: {
@@ -1321,6 +1325,9 @@ function parseContainerPackageVersions(
 
     return {
       id: version.id,
+      digest: typeof version.name === "string" && /^sha256:[a-f0-9]{64}$/.test(version.name)
+        ? version.name
+        : undefined,
       updatedAt: version.updated_at,
       tags: Array.isArray(version.metadata?.container?.tags)
         ? version.metadata.container.tags.filter(
