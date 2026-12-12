@@ -22,7 +22,7 @@ pool:
   key: macos-private
   runnerGroup: macos-private
   slotRunnerGroups:
-    "2": macos-public-trusted
+    "2": macos-isolated
   size: 2
   telemetry:
     enabled: true
@@ -34,16 +34,29 @@ pool:
     for (let turn = 0; turn < 2; turn++) {
       const config = loadLumeConfig(file, deploymentEnv());
       expect(renderLumeShellExports(config, 1)).toContain("export RUNNER_GROUP='macos-private'");
-      expect(renderLumeShellExports(config, 2)).toContain("export RUNNER_GROUP='macos-public-trusted'");
-      expect(renderLumeShellExports(config, 2)).toContain("runner.group=macos-public-trusted,");
+      expect(renderLumeShellExports(config, 2)).toContain("export RUNNER_GROUP='macos-isolated'");
+      expect(renderLumeShellExports(config, 2)).toContain("runner.group=macos-isolated,");
       expect(lumeRunnerGroupExpectations(config).map((entry) => entry.runnerGroup))
-        .toEqual(["macos-private", "macos-public-trusted"]);
+        .toEqual(["macos-private", "macos-isolated"]);
       expect(config.slots).toHaveLength(2);
     }
     fs.writeFileSync(file, source.replace('"2":', '"3":'));
     expect(() => loadLumeConfig(file, deploymentEnv())).toThrow(/exceeds pool size/);
     fs.writeFileSync(file, source.replace('"2":', '"0":'));
     expect(() => loadLumeConfig(file, deploymentEnv())).toThrow();
+  });
+
+  test.each(["public", "PuBLic"])("rejects the %s label on a private Lume pool", (label) => {
+    const file = path.join(createTempDir(), "lume.yaml");
+    fs.writeFileSync(file, `version: 1
+pool:
+  key: macos-private
+  labels: [xcode, ${label}]
+  size: 1
+  vmBaseName: macos-runner-base
+  vmSlotPrefix: macos-runner-slot
+`);
+    expect(() => loadLumeConfig(file, deploymentEnv())).toThrow(/public label/);
   });
 
   test("injects default macOS runner labels and derives slot manifests", () => {

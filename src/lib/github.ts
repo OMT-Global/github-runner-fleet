@@ -74,6 +74,7 @@ export interface RunnerGroupExpectation {
   poolKey: string;
   organization: string;
   runnerGroup: string;
+  allowsPublicRepositories?: boolean;
 }
 
 export interface FetchLikeResponse {
@@ -1152,6 +1153,17 @@ export async function verifyRunnerGroups(
       const available = groups.map((group) => group.name).sort().join(", ") || "none";
       throw new Error(
         `pool ${expectation.poolKey} expects runner group ${expectation.runnerGroup} in organization ${expectation.organization}, but GitHub returned: ${available}`
+      );
+    }
+
+    if (
+      expectation.allowsPublicRepositories !== undefined &&
+      match.allowsPublicRepositories !== expectation.allowsPublicRepositories
+    ) {
+      throw new Error(
+        `pool ${expectation.poolKey} requires runner group ${match.name} in ${expectation.organization} ` +
+        `to have allows_public_repositories=${expectation.allowsPublicRepositories}, ` +
+        `but GitHub reported ${match.allowsPublicRepositories ?? "an unknown value"}`
       );
     }
 

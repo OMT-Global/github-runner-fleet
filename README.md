@@ -30,7 +30,7 @@ Self-hosted GitHub runner infrastructure for Synology shell-only pools, Linux Do
 | Now | Drain, teardown, deadline, and audit reliability | [#152](https://github.com/OMT-Global/github-runner-fleet/issues/152)–[#156](https://github.com/OMT-Global/github-runner-fleet/issues/156) |
 | Next | Reusable CI, security, and release workflows | [#117](https://github.com/OMT-Global/github-runner-fleet/issues/117) |
 | Next | Event-driven autoscaling | [#119](https://github.com/OMT-Global/github-runner-fleet/issues/119) |
-| Human gate | Repository access to isolated public macOS runners | [#166](https://github.com/OMT-Global/github-runner-fleet/issues/166) |
+| Policy | Keep public macOS jobs on GitHub-hosted runners and Lume groups private | [#166](https://github.com/OMT-Global/github-runner-fleet/issues/166) |
 
 The roadmap doc keeps the operator view short; the GitHub issues are the execution-level source of truth.
 
@@ -394,12 +394,20 @@ The Lume flow is:
 Slot workers are supervised by a zombie-listener watchdog. A cloned slot never reuses runner registration from the base image or a prior generation: the guest bootstrap kills inherited `Runner.Listener`/`Runner.Worker` processes, removes stale `.runner`/`.credentials` state (audit events `stale_runner_process_killed` and `stale_runner_registration_removed`), and always re-runs `config.sh` with a fresh ephemeral registration token. While the bootstrap session runs, the slot worker probes the guest over `lume ssh` every `LUME_WATCHDOG_INTERVAL_SECONDS` (60s default). A listener whose `_diag` output has been silent for more than `LUME_WATCHDOG_STALE_SECONDS` (900s) while matching jobs are queued (`pnpm lume-queued-jobs`), or for more than `LUME_WATCHDOG_HARD_STALE_SECONDS` (3600s) regardless of queue visibility, is declared a zombie: the worker logs the verdict, writes a `runner_zombie_recycled` audit event, terminates the bootstrap session, and recycles the slot VM without host-side `pkill`. `LUME_WATCHDOG_MAX_PROBE_FAILURES` (3) consecutive failed probes recycle the slot as `runner_unreachable_recycled`. `lume stop`/`lume delete` in recycle paths are timeout-guarded via `LUME_VM_STOP_TIMEOUT_SECONDS` (120s) and `LUME_VM_DELETE_TIMEOUT_SECONDS` (180s); a hung stop escalates to killing the tracked `lume run` process so one poisoned VM operation cannot stall the pool.
 
 Optional `pool.slotRunnerGroups` maps one-based slot numbers to runner-group names.
-For example, `slotRunnerGroups: {"2": macos-public-trusted}` retains the pool's
+For example, `slotRunnerGroups: {"2": macos-isolated}` retains the pool's
 `runnerGroup` default for slot 1 while each new slot-2 registration uses the
-override. Zero, non-integer, and out-of-pool slot keys are rejected. GitHub
-validation checks every configured target; telemetry reports the effective
-slot group. This changes registration targets only: provision repository access
-and immutable workflow restrictions separately before admitting workloads.
+override. Zero, non-integer, and out-of-pool slot keys are rejected. Telemetry
+reports the effective slot group.
+
+Lume pools always carry the `private` label and reject `public` in any case.
+Use GitHub-hosted macOS runners for public repositories. Before starting workers,
+run `validate-lume-github` to check the default group and every slot override.
+Each group must explicitly report `allows_public_repositories: false` in GitHub.
+An authenticated `doctor lume` performs the same check. Without GitHub auth,
+`doctor` skips it. These read-only checks neither change access nor run
+automatically during installation. Configure repository access and workflow
+restrictions separately.
+
 Keep machine-specific overrides outside source control. Existing workers load
 configuration at startup; drain/restart only the affected idle worker using
 the normal operational procedure. This source change does not restart a host,
