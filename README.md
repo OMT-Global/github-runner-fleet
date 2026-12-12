@@ -330,7 +330,18 @@ To keep the repository release and GHCR image tag aligned, merge the version bum
 
 ## Automated Linux Pool Reconciliation
 
-Ephemeral Linux runners do not update themselves in place. The safe update boundary is the pool controller: it verifies that the configured GHCR image tag exists, drains active jobs, pulls the image, recreates the Compose services, and records the verified package version ID. New containers then register from the updated image; the container that just finished a job is still deregistered and discarded normally.
+The pool controller updates ephemeral Linux runners between jobs. Configure a
+released `ghcr.io/<owner>/<repo>:X.Y.Z` image on both planes. The controller
+requires GitHub.com package, release, tag and attestation read access, runner
+administration for drains, and a current GitHub CLI with `gh attestation verify`.
+Configure registry pull access on the controller and each target host.
+
+The controller resolves the GHCR package digest, checks the published stable
+release and lightweight tag point to the same commit, and verifies signed SLSA
+provenance for that digest from the hosted `release-image.yml` workflow on
+`main` at that commit. It caches the pinned image on **every** target that needs
+an update before starting any drain. A verification or pull failure leaves the
+existing registrations and Compose files untouched.
 
 Run the reconciler from a dedicated, trusted checkout after a verified release, or from a bounded host timer:
 
@@ -345,9 +356,21 @@ pnpm reconcile-linux-pool -- \
   --timeout 15m
 ```
 
-Use `--dry-run` to verify the configured image tags without draining or changing a pool. The reconciler is serialized by the lock path, skips a plane whose image tag and verified package version ID are already recorded, removes stale lock directories only when their recorded process is no longer running, and writes state atomically only after a successful drain and reinstall. A failed image lookup, drain, or deployment leaves the previous pool running and does not advance that plane's state.
+Use `--dry-run` to verify release identity and provenance without contacting
+deployment hosts or draining runners. A successful reinstall records the image
+tag, package version ID and digest atomically per plane. A repeat signal skips
+unchanged planes. Legacy state without a digest triggers one reinstall. Use
+`--force` to reapply a verified release. After a drain timeout or deployment
+failure, inspect the affected plane before retrying. Its state does not advance,
+but idle registrations may already have been removed.
 
-The command can target `synology`, `linux-docker`, or `both`. It always forces image pull, service recreation, and orphan removal for the selected Linux plane. It should be triggered by a release controller or host timer; the `workflow_job: completed` webhook may request reconciliation, but must not mutate a live runner directly.
+Choose `synology`, `linux-docker`, or `both`. A release controller or bounded
+timer must use a shared state and lock path across invocations. Any existing
+lock blocks reconciliation, even if its owner file is missing. After a crash,
+confirm the owner process and remote tasks have stopped before clearing that
+lock manually. The controller recreates drained services by digest and leaves
+unmanaged orphan services alone. The `workflow_job: completed` webhook may
+request reconciliation but must not mutate a live runner directly.
 
 Recommended workflow labels:
 

@@ -101,6 +101,7 @@ import {
   decideLinuxReconcile,
   emptyLinuxReconcileState,
   parseLinuxReconcileState,
+  verifyLinuxRelease,
   type LinuxReconcilePlane,
   type LinuxReconcileState
 } from "./lib/reconcile.js";
@@ -1006,95 +1007,94 @@ async function reconcileLinuxPoolCommand(args: string[]): Promise<void> {
     };
     const reports: Array<Record<string, unknown>> = [];
 
-    for (const plane of planes) {
-      const configPath =
-        plane === "synology"
-          ? getOption(args, "--config", "config/pools.yaml")!
-          : getOption(args, "--linux-config", "config/linux-docker-runners.yaml")!;
-      const imageRef = readLinuxPlaneImageRef(plane, configPath, env);
-      const verified = await verifyContainerImageTag(
-        env.githubApiUrl,
-        token,
-        imageRef
-      );
+    const timeoutSeconds = parseDurationSeconds(getOption(args, "--timeout", "15m")!, "--timeout");
+    const intervalSeconds = parseDurationSeconds(getOption(args, "--interval", "5")!, "--interval");
+    const configs = planes.map((plane) => plane === "synology"
+      ? { plane, config: loadConfig(getOption(args, "--config", "config/pools.yaml")!, env) }
+      : { plane, config: loadLinuxDockerConfig(
+          getOption(args, "--linux-config", "config/linux-docker-runners.yaml")!, env
+        ) }
+    );
+    const images = new Set(configs.map(({ config }) =>
+      `${config.image.repository.toLowerCase()}:${config.image.tag}`
+    ));
+    if (images.size !== 1) {
+      throw new Error("both Linux planes must select the same release image");
+    }
+    const [imageRef] = images;
+    const { versionId, digest, pinnedRef } = await verifyLinuxRelease(env.githubApiUrl, token, imageRef);
+
+    // Prepare every target from the same snapshots we verified. No configuration
+    // is re-read after draining starts, even if another controller edits a file.
+    const targets = configs.map((target) => {
+      const { plane, config } = target;
       const decision = decideLinuxReconcile({
         current: state.planes[plane],
         desiredImageRef: imageRef,
-        verifiedVersionId: verified.versionId,
+        verifiedVersionId: versionId,
+        verifiedDigest: digest,
         force
       });
-      const report: Record<string, unknown> = {
-        plane,
-        imageRef,
-        versionId: verified.versionId,
-        decision: decision.action,
-        reason: decision.reason,
-        dryRun
+      const report = {
+        plane, imageRef, versionId, digest, decision: decision.action,
+        reason: decision.reason, dryRun,
+        status: decision.action === "skip" ? "current" : "would-apply"
       };
-
-      if (decision.action === "apply" && !dryRun) {
-        await withControllerAction(
-          {
-            command: "reconcile-linux-pool",
-            action: "reconcile",
-            plane,
-            pool: "all"
-          },
-          async () => {
-            const definitions = collectDrainPoolDefinitions(
-              [...args, "--plane", plane],
-              env,
-              plane
-            );
-            const timeoutSeconds = parseDurationSeconds(
-              getOption(args, "--timeout", "15m")!,
-              "--timeout"
-            );
-            const intervalSeconds = parseDurationSeconds(
-              getOption(args, "--interval", "5")!,
-              "--interval"
-            );
-            for (const definition of definitions) {
-              const drain = await drainRunnerPool({
-                apiUrl: env.githubApiUrl,
-                token,
-                organization: definition.organization,
-                runnerGroup: definition.runnerGroup,
-                poolKey: definition.key,
-                runnerNames: definition.runnerNames,
-                timeoutSeconds,
-                intervalSeconds,
-                onProgress: (progress) => writeDrainProgress(plane, progress)
-              });
-              if (drain.status === "timeout") {
-                throw new Error(
-                  `timed out draining ${plane}/${definition.key}: ${drain.busy.join(", ") || "busy runners remain"}`
-                );
-              }
-            }
-
-            runLinuxReconcileInstall(plane, args, env);
-          },
-          () => ({ imageRef, versionId: verified.versionId })
-        );
-
-        nextState.planes[plane] = {
-          imageRef,
-          versionId: verified.versionId,
-          reconciledAt: new Date().toISOString()
-        };
-        writeLinuxReconcileState(statePath, nextState);
-        report.status = "applied";
-      } else {
-        report.status = decision.action === "skip" ? "current" : "would-apply";
-      }
-
       reports.push(report);
-    }
+      if (decision.action === "skip" || dryRun) return;
 
+      for (const pool of config.pools) pool.imageRef = pinnedRef;
+      const install = prepareLinuxReconcileInstall(target, args, env, pinnedRef);
+      return { plane, config, report, install };
+    });
+
+    // Even a valid release may be unavailable from one of the deployment hosts.
+    // Cache the exact digest everywhere before removing any runner registration.
+    for (const target of targets) target?.install.pull();
+    for (const target of targets) {
+      if (!target) continue;
+      const { plane, config, report, install } = target;
+      await withControllerAction(
+        { command: "reconcile-linux-pool", action: "reconcile", plane, pool: "all" },
+        async () => {
+          const namesByOrg = new Map<string, Set<string>>();
+          for (const pool of config.pools) {
+            const runnerNames = buildIndexedRunnerNames(pool.key, 1, pool.size);
+            const names = namesByOrg.get(pool.organization) ?? new Set<string>();
+            for (const name of runnerNames) names.add(name);
+            namesByOrg.set(pool.organization, names);
+            const drain = await drainRunnerPool({
+              apiUrl: env.githubApiUrl, token, organization: pool.organization,
+              runnerGroup: pool.runnerGroup, poolKey: pool.key, runnerNames,
+              timeoutSeconds, intervalSeconds,
+              onProgress: (progress) => writeDrainProgress(plane, progress)
+            });
+            if (drain.status !== "drained") {
+              throw new Error(
+                `timed out draining ${plane}/${pool.key}: ${drain.busy.join(", ") || "busy runners remain"}`
+              );
+            }
+          }
+
+          // An earlier pool can re-register while another drains, including
+          // under an unexpected group. Never recreate a visible target.
+          for (const [org, names] of namesByOrg) {
+            const runners = await fetchOrganizationRunners(env.githubApiUrl, org, token);
+            const active = runners.find((runner) => names.has(runner.name));
+            if (active) throw new Error(`runner ${active.name} still registered after drain; retry reconciliation`);
+          }
+          install.apply();
+        },
+        () => ({ imageRef, versionId, digest })
+      );
+      nextState.planes[plane] = {
+        imageRef, versionId, digest, reconciledAt: new Date().toISOString()
+      };
+      writeLinuxReconcileState(statePath, nextState);
+      report.status = "applied";
+    }
     return reports;
   });
-
   if (format === "json") {
     process.stdout.write(`${JSON.stringify({ statePath, results }, null, 2)}\n`);
     return;
@@ -1104,67 +1104,53 @@ async function reconcileLinuxPoolCommand(args: string[]): Promise<void> {
     `${results
       .map(
         (result) =>
-          `reconcile ${String(result.plane)} image=${String(result.imageRef)} status=${String(result.status)} reason=${String(result.reason)}`
+          `reconcile ${String(result.plane)} image=${String(result.imageRef)} digest=${String(result.digest)} status=${String(result.status)} reason=${String(result.reason)}`
       )
       .join("\n")}\n`
   );
 }
 
-function readLinuxPlaneImageRef(
-  plane: LinuxReconcilePlane,
-  configPath: string,
-  env: ReturnType<typeof loadDeploymentEnv>
-): string {
-  if (plane === "synology") {
-    const config = loadConfig(configPath, env);
-    return `${config.image.repository}:${config.image.tag}`;
-  }
-  const config = loadLinuxDockerConfig(configPath, env);
-  return `${config.image.repository}:${config.image.tag}`;
-}
-
-function runLinuxReconcileInstall(
-  plane: LinuxReconcilePlane,
+function prepareLinuxReconcileInstall(
+  target: { plane: "synology"; config: ResolvedConfig } |
+          { plane: "linux-docker"; config: ReturnType<typeof loadLinuxDockerConfig> },
   args: string[],
-  env: ReturnType<typeof loadDeploymentEnv>
-): void {
+  env: ReturnType<typeof loadDeploymentEnv>,
+  pinnedRef: string
+) {
+  // Pull separately before drain. Do not remove orphans that were not drained.
   const installEnv = {
     ...env,
-    synologyInstallPullImages: true,
+    synologyInstallPullImages: false,
     synologyInstallForceRecreate: true,
-    synologyInstallRemoveOrphans: true,
-    linuxDockerInstallPullImages: true,
+    synologyInstallRemoveOrphans: false,
+    linuxDockerInstallPullImages: false,
     linuxDockerInstallForceRecreate: true,
-    linuxDockerInstallRemoveOrphans: true
+    linuxDockerInstallRemoveOrphans: false
   };
-
-  if (plane === "synology") {
-    const config = loadConfig(
-      getOption(args, "--config", "config/pools.yaml")!,
-      installEnv
-    );
-    emitWarnings(config);
+  const pull = `PATH=/usr/local/bin:/usr/bin:$PATH docker pull ${shellQuote(pinnedRef)}`;
+  if (target.plane === "synology") {
+    const python = getOption(args, "--python", "python3")!;
+    emitWarnings(target.config);
     const plan = buildSynologyInstallPlan(
-      config,
-      installEnv,
-      renderCompose(config, installEnv),
-      { action: "up" }
+      target.config, installEnv, renderCompose(target.config, installEnv)
     );
-    runSynologyInstallPlan(plan, getOption(args, "--python", "python3")!);
-    return;
+    return {
+      pull: () => runSynologyInstallPlan({
+        ...plan, pullOnly: true, deploymentScript: pull
+      }, python, true),
+      apply: () => runSynologyInstallPlan(plan, python, true)
+    };
   }
-
-  const config = loadLinuxDockerConfig(
-    getOption(args, "--linux-config", "config/linux-docker-runners.yaml")!,
-    installEnv
-  );
   const plan = buildLinuxDockerInstallPlan(
-    config,
-    installEnv,
-    renderLinuxDockerCompose(config, installEnv),
-    { action: "up" }
+    target.config, installEnv, renderLinuxDockerCompose(target.config, installEnv)
   );
-  runLinuxDockerInstall(plan);
+  const { username, host, port } = plan.connection;
+  return {
+    pull: () => runBoundedCommand("ssh", [
+      ...sshTransportArgs(), "-p", port, `${username}@${host}`, pull
+    ], `failed to pull ${pinnedRef} on Linux Docker host`),
+    apply: () => runLinuxDockerInstall(plan)
+  };
 }
 
 function readLinuxReconcileState(statePath: string): LinuxReconcileState {
@@ -1191,23 +1177,21 @@ async function withReconcileLock<T>(
   callback: () => T | Promise<T>
 ): Promise<Awaited<T>> {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  if (fs.existsSync(lockPath)) {
-    const ownerPath = path.join(lockPath, "owner");
-    const owner = fs.existsSync(ownerPath)
-      ? Number.parseInt(fs.readFileSync(ownerPath, "utf8").trim(), 10)
-      : undefined;
-    if (owner && isProcessRunning(owner)) {
-      throw new Error(`reconcile already running under pid ${owner}`);
-    }
-    fs.rmSync(lockPath, { recursive: true, force: true });
-  }
-
-  fs.mkdirSync(lockPath, { recursive: false });
-  fs.writeFileSync(path.join(lockPath, "owner"), `${process.pid}\n`, "utf8");
   try {
+    fs.mkdirSync(lockPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error(`reconcile lock exists at ${lockPath}; check its owner before manual recovery`);
+    }
+    throw error;
+  }
+  const ownerPath = path.join(lockPath, "owner");
+  try {
+    fs.writeFileSync(ownerPath, `${process.pid}\n`, "utf8");
     return await callback();
   } finally {
-    fs.rmSync(lockPath, { recursive: true, force: true });
+    fs.rmSync(ownerPath, { force: true });
+    fs.rmdirSync(lockPath);
   }
 }
 
@@ -1725,15 +1709,18 @@ async function teardownSynologyProject(args: string[]): Promise<void> {
 }
 
 function runSynologyInstallPlan(
-  plan: ReturnType<typeof buildSynologyInstallPlan>,
-  python: string
+  plan: ReturnType<typeof buildSynologyInstallPlan> & { pullOnly?: boolean },
+  python: string,
+  quiet = false
 ): string {
   const scriptPath = path.resolve("scripts/install-synology-project.py");
   const result = runBoundedCommand(python, [scriptPath], "Synology installer failed", {
     timeoutMs: Number(process.env.LOCAL_INSTALL_TIMEOUT_SECONDS ?? "900") * 1000,
-    input: JSON.stringify(plan)
+    input: JSON.stringify(plan.pullOnly
+      ? { ...plan, composeContent: undefined, envFileContent: undefined }
+      : plan)
   });
-  process.stdout.write(result);
+  if (!quiet) process.stdout.write(result);
   return result;
 }
 
