@@ -45,7 +45,7 @@ describe("autoscale webhook", () => {
     ).toBe(false);
   });
 
-  test("turns the same job lifecycle into independent scale signals", () => {
+  test("only a queued job requests capacity during the job lifecycle", () => {
     const queued = evaluateWorkflowJobWebhook({
         ownedLabels: ["self-hosted", "synology"],
         payload: {
@@ -89,7 +89,8 @@ describe("autoscale webhook", () => {
       })
     ).toMatchObject({
       accepted: true,
-      signal: "scale-down"
+      signal: "none",
+      event: { action: "completed", jobId: 42 }
     });
     expect(webhookEventKey(queued)).toBe("job:42:queued");
     expect(webhookEventKey(queued, "delivery-1")).toBe("delivery:delivery-1");
@@ -125,9 +126,13 @@ describe("autoscale webhook", () => {
     expect(JSON.parse(fs.readFileSync(statePath, "utf8")).processed).toHaveLength(2);
   });
 
-  test("actuates each lifecycle signal once and dedupes replay deliveries", async () => {
+  test("records completion without invoking the controller and dedupes replay deliveries", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "autoscale-webhook-"));
+    tempDirectories.push(directory);
+    const statePath = path.join(directory, "state.json");
     const decisions: string[] = [];
     const server = createAutoscaleWebhookServer({
+      statePath,
       secret: "secret",
       routes: [{ poolKey: "synology-public", labels: ["self-hosted", "public"] }],
       onDecision: vi.fn(async (decision) => {
@@ -139,8 +144,18 @@ describe("autoscale webhook", () => {
       expect((await postWorkflowJob(server, "queued", 42, "delivery-q")).status).toBe(202);
       expect((await postWorkflowJob(server, "queued", 42, "delivery-q")).body).toBe("none\n");
       expect((await postWorkflowJob(server, "in_progress", 42, "delivery-i")).body).toBe("none\n");
-      expect((await postWorkflowJob(server, "completed", 42, "delivery-c")).status).toBe(202);
-      expect(decisions).toEqual(["42:scale-up", "42:scale-down"]);
+      expect(await postWorkflowJob(server, "completed", 42, "delivery-c")).toEqual({
+        status: 202,
+        body: "none\n"
+      });
+      expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject({
+        lastJobId: 42,
+        lastSignal: "none"
+      });
+      const restarted = new AutoscaleWebhookStateStore({ filePath: statePath });
+      expect(restarted.has("delivery:delivery-c")).toBe(true);
+      expect((await postWorkflowJob(server, "completed", 42, "delivery-c")).body).toBe("none\n");
+      expect(decisions).toEqual(["42:scale-up"]);
     } finally {
       await close(server);
     }
