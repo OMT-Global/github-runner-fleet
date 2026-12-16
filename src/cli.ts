@@ -7,7 +7,7 @@ import YAML from "yaml";
 import { runBoundedCommand, sshTransportArgs } from "./lib/process.js";
 import {
   decideAutoscale,
-  decideWebhookAutoscale,
+  decideQueuedJobAutoscale,
   type AutoscaleDecision
 } from "./lib/autoscale.js";
 import {
@@ -808,7 +808,7 @@ async function actuateAutoscaleWebhookDecision(input: {
   configPath: string;
 }): Promise<void> {
   const event = input.decision.event;
-  if (!event || input.decision.signal === "none") return;
+  if (event?.action !== "queued" || input.decision.signal !== "scale-up") return;
 
   const env = loadDeploymentEnv({
     envPath: input.envPath,
@@ -829,25 +829,13 @@ async function actuateAutoscaleWebhookDecision(input: {
     return;
   }
 
-  const token = await resolveGitHubAccessToken(env);
-  const queuedJobs = input.decision.signal === "scale-up"
-    ? pool.scaling.queueThreshold
-    : await getQueuedJobCount(env.githubApiUrl, token, {
-        organization: pool.organization,
-        runnerGroup: pool.runnerGroup,
-        repositories:
-          pool.repositoryAccess === "selected" ? pool.allowedRepositories : [],
-        labels: pool.labels
-      });
-  const autoscaleDecision = decideWebhookAutoscale({
-    signal: input.decision.signal,
+  const autoscaleDecision = decideQueuedJobAutoscale({
     poolKey: pool.key,
     currentSize: pool.size,
     scaling: pool.scaling,
-    cooldownElapsedSeconds: getConfigAgeSeconds(input.configPath),
-    queuedJobs
+    cooldownElapsedSeconds: getConfigAgeSeconds(input.configPath)
   });
-  if (autoscaleDecision.action === "none") {
+  if (autoscaleDecision.action !== "scale-up") {
     log.info("autoscale webhook converged without capacity change", {
       pool: pool.key,
       jobId: event.jobId,
@@ -856,6 +844,7 @@ async function actuateAutoscaleWebhookDecision(input: {
     return;
   }
 
+  await resolveGitHubAccessToken(env);
   await withControllerAction({
     command: "autoscale-webhook",
     action: autoscaleDecision.action,
@@ -863,35 +852,6 @@ async function actuateAutoscaleWebhookDecision(input: {
     pool: pool.key,
     dryRun: false
   }, async () => {
-    if (autoscaleDecision.action === "scale-down") {
-      const drainReport = await drainRunnerPool({
-        apiUrl: env.githubApiUrl,
-        token,
-        organization: pool.organization,
-        runnerGroup: pool.runnerGroup,
-        poolKey: pool.key,
-        runnerNames: buildIndexedRunnerNames(
-          pool.key,
-          autoscaleDecision.targetSize + 1,
-          pool.size
-        ),
-        timeoutSeconds: parseDurationSeconds(
-          getOption(input.args, "--drain-timeout", "300")!,
-          "--drain-timeout"
-        ),
-        intervalSeconds: parseDurationSeconds(
-          getOption(input.args, "--drain-interval", "5")!,
-          "--drain-interval"
-        ),
-        onProgress: (progress) => writeDrainProgress("synology", progress)
-      });
-      if (drainReport.status === "timeout") {
-        throw new Error(
-          `timed out draining ${pool.key} after workflow_job ${event.jobId}`
-        );
-      }
-    }
-
     const scaledConfig = applyAutoscaleDecisions(config, [autoscaleDecision]);
     const compose = renderCompose(scaledConfig, env);
     const plan = buildSynologyInstallPlan(scaledConfig, env, compose, {
@@ -903,7 +863,7 @@ async function actuateAutoscaleWebhookDecision(input: {
     jobId: event.jobId,
     deliveryAction: event.action,
     targetSize: autoscaleDecision.targetSize,
-    queuedJobs
+    queuedJobs: autoscaleDecision.queuedJobs
   }));
 }
 

@@ -26,7 +26,7 @@ export interface AutoscaleWebhookEvent {
 
 export interface AutoscaleWebhookDecision {
   accepted: boolean;
-  signal: "scale-up" | "scale-down" | "none";
+  signal: "scale-up" | "none";
   reason: string;
   event?: AutoscaleWebhookEvent;
 }
@@ -99,7 +99,7 @@ export function evaluateWorkflowJobWebhook(input: {
 
   return {
     accepted: true,
-    signal: action === "queued" ? "scale-up" : action === "completed" ? "scale-down" : "none",
+    signal: action === "queued" ? "scale-up" : "none",
     reason: `workflow_job ${action} event matched pool ${route.poolKey}`,
     event: { action, jobId: job.id, labels, poolKey: route.poolKey }
   };
