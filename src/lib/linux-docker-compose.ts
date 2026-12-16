@@ -11,11 +11,17 @@ export function renderLinuxDockerCompose(
   config: ResolvedLinuxDockerConfig,
   env: DeploymentEnv
 ): string {
+  const minimumServerApi = env.raw.DOCKER_MIN_SERVER_API_VERSION || "1.44";
+  const version = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(minimumServerApi);
+  if (!version || version[1] === "0" || (version[1] === "1" && Number(version[2]) < 44)) {
+    throw new Error("DOCKER_MIN_SERVER_API_VERSION must be a major.minor version of at least 1.44");
+  }
+
   const services = Object.fromEntries(
     config.pools.flatMap((pool) =>
       Array.from({ length: pool.size }, (_, index) => {
         const serviceName = buildLinuxDockerServiceName(pool, index);
-        return [serviceName, renderService(pool, index)];
+        return [serviceName, renderService(pool, index, minimumServerApi)];
       })
     )
   );
@@ -48,7 +54,8 @@ export function buildLinuxDockerRunnerStateDir(
 
 function renderService(
   pool: LinuxDockerPoolConfig,
-  index: number
+  index: number,
+  minimumServerApi: string
 ): Record<string, unknown> {
   const runnerStateDir = buildLinuxDockerRunnerStateDir(pool, index);
   const runnerWorkDir = `${runnerStateDir}/_work`;
@@ -73,7 +80,7 @@ function renderService(
     RUNNER_EXEC_MODE_OVERRIDE: "root",
     AUDIT_LOG_FILE: `${runnerStateDir}/audit.jsonl`,
     DOCKER_HOST: "unix:///var/run/docker.sock",
-    DOCKER_MIN_SERVER_API_VERSION: "1.44",
+    DOCKER_MIN_SERVER_API_VERSION: minimumServerApi,
     ...renderTelemetryEnvironment(pool.telemetry, {
       serviceName: "github-runner-fleet.linux-docker",
       resourceAttributes: {
