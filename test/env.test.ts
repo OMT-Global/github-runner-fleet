@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import { loadDeploymentEnv } from "../src/lib/env.js";
 
@@ -41,6 +42,17 @@ afterEach(() => {
 });
 
 describe("loadDeploymentEnv", () => {
+  test("the example environment inherits the canonical runner version", () => {
+    const envPath = new URL("../.env.example", import.meta.url);
+    const canonical = fs.readFileSync(new URL("../.runner-version", import.meta.url), "utf8").trim();
+    const env = withEnv({ RUNNER_VERSION: undefined }, () =>
+      loadDeploymentEnv({ envPath: fileURLToPath(envPath), requirePat: false })
+    );
+
+    expect(env.runnerVersion).toBe(canonical);
+    expect(env.raw.RUNNER_VERSION).toBe(canonical);
+  });
+
   test("loads defaults when no .env file exists", () => {
     const env = withEnv(
       {
