@@ -33,6 +33,22 @@ describe("renderLinuxDockerCompose", () => {
     });
   });
 
+  test.each(["1.44", "1.55", "1.100", "2.0"])("sets the Docker server floor to %s", (floor) => {
+    const env = envFixture();
+    env.raw.DOCKER_MIN_SERVER_API_VERSION = floor;
+    const rendered = YAML.parse(renderLinuxDockerCompose(configFixture(), env));
+    expect(rendered.services["linux-docker-private-runner-01"].environment.DOCKER_MIN_SERVER_API_VERSION).toBe(floor);
+  });
+
+  test.each(["0.99", "1.43", "1.9", "1.044", "latest", "1.55.1", "1.55\n", "${FLOOR}"])(
+    "rejects an invalid Docker server floor %s before rendering",
+    (floor) => {
+      const env = envFixture();
+      env.raw.DOCKER_MIN_SERVER_API_VERSION = floor;
+      expect(() => renderLinuxDockerCompose(configFixture(), env)).toThrow("DOCKER_MIN_SERVER_API_VERSION");
+    }
+  );
+
   test("renders OTEL environment for Docker-capable runners", () => {
     const config = configFixture();
     config.pools[0].telemetry = {
