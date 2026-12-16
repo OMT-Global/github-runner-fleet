@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
@@ -32,29 +33,67 @@ describe("reusable workflow consumer contract", () => {
     expect(ci.jobs["shell-safe-public"].steps).toEqual(ci.jobs.hosted.steps);
   });
 
-  test("calls all three workflows from a real smoke caller", () => {
-    const smoke = YAML.parse(read(".github/workflows/reusable-workflow-smoke.yml")) as {
-      jobs: Record<string, { uses: string; with?: Record<string, unknown> }>;
-    };
-    expect(smoke.jobs.ci.uses).toBe("./.github/workflows/rg-ci.yml");
-    expect(smoke.jobs.security.uses).toBe("./.github/workflows/rg-security.yml");
-    expect(smoke.jobs.security.with?.["enable-dependency-review"]).toBe(false);
-    expect(smoke.jobs.security.with?.["enforce-osv"]).toBe(false);
-    expect(smoke.jobs.release.uses).toBe("./.github/workflows/rg-release.yml");
-    expect(smoke.jobs.release.with?.publish).toBe(false);
-    const ci = read(".github/workflows/ci.yml");
-    expect(ci).toContain("uses: ./.github/workflows/rg-ci.yml");
-    expect(ci).toContain("uses: ./.github/workflows/rg-security.yml");
-    expect(ci).toContain("uses: ./.github/workflows/rg-release.yml");
-    expect(ci).toContain("reusable_contract_changes");
+  test("exercises local workflow changes separately from the published release", () => {
+    const ci = parse("ci.yml");
+    for (const job of ["ci", "security", "release"]) {
+      const caller = ci.jobs[`reusable_${job}_smoke`];
+      expect(caller.needs).toBe("reusable_contract_changes");
+      expect(caller.uses).toBe(`./.github/workflows/rg-${job}.yml`);
+    }
   });
 
-  test("documents only the planned immutable release reference", () => {
-    const cookbook = read("docs/workflow-cookbook.md");
-    expect(cookbook).not.toContain("@v1");
-    for (const file of reusableFiles) {
-      expect(cookbook).toContain(`/.github/workflows/${file}@v0.2.3`);
+  test("stops before running consumers if the public tag moved or is unavailable", () => {
+    const guard = parse("reusable-workflow-smoke.yml").jobs["published-ref"];
+    const [step] = guard.steps as Array<{ env: Record<string, string>; run: string }>;
+    const { RELEASE_SHA: sha } = step.env;
+    function verify(remote: string, exitCode: number) {
+      // Exercise the workflow script without allowing network access in the test.
+      const stub = `git() {
+        [[ "$*" == "ls-remote --exit-code https://github.com/OMT-Global/github-runner-fleet.git refs/tags/$RELEASE_TAG" ]] || return 2
+        printf '%s\\trefs/tags/%s\\n' "$REMOTE_SHA" "$RELEASE_TAG"
+        return "$EXIT_CODE"
+      }`;
+      return spawnSync("bash", ["-c", `${stub}\n${step.run}`], {
+        env: { ...step.env, REMOTE_SHA: remote, EXIT_CODE: String(exitCode), PATH: "/usr/bin:/bin" },
+        encoding: "utf8"
+      }).status;
     }
+    expect(verify(sha, 0)).toBe(0);
+    expect(verify("f".repeat(40), 0)).toBe(1);
+    expect(verify(sha, 2)).toBe(2);
+  });
+
+  test("calls the reviewed commit for each documented release workflow", () => {
+    const smoke = parse("reusable-workflow-smoke.yml");
+    const guard = smoke.jobs["published-ref"];
+    const [step] = guard.steps as Array<{ env: Record<string, string>; run: string }>;
+    const { RELEASE_TAG: tag, RELEASE_SHA: sha } = step.env;
+    expect(sha).toMatch(/^[a-f0-9]{40}$/);
+    expect(tag).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(guard.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+    const cookbook = read("docs/workflow-cookbook.md");
+    expect(cookbook).toContain(sha);
+    for (const job of ["ci", "security", "release"]) {
+      const workflow = `OMT-Global/github-runner-fleet/.github/workflows/rg-${job}.yml`;
+      const caller = smoke.jobs[job];
+      expect(cookbook).toContain(`${workflow}@${tag}`);
+      expect(caller.needs).toBe("published-ref");
+      expect(caller.uses).toBe(`${workflow}@${sha}`);
+      expect(caller.secrets).toBeUndefined();
+    }
+    expect(smoke.jobs.ci.with).toEqual({ "runner-class": "hosted" });
+    expect(smoke.jobs.security.with).toEqual({
+      "enable-dependency-review": false,
+      "enforce-osv": false
+    });
+    expect(smoke.jobs.release.with).toMatchObject({
+      publish: false,
+      dockerfile: "test/fixtures/reusable-workflow.Dockerfile",
+      platforms: "linux/amd64"
+    });
+    expect(smoke.jobs.release.permissions).toEqual({
+      contents: "read", packages: "write", "id-token": "write", attestations: "write"
+    });
   });
 });
 
