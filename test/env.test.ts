@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import { loadDeploymentEnv } from "../src/lib/env.js";
 
@@ -41,10 +42,22 @@ afterEach(() => {
 });
 
 describe("loadDeploymentEnv", () => {
+  test("the example environment inherits the canonical runner version", () => {
+    const envPath = new URL("../.env.example", import.meta.url);
+    const canonical = fs.readFileSync(new URL("../.runner-version", import.meta.url), "utf8").trim();
+    const env = withEnv({ RUNNER_VERSION: undefined }, () =>
+      loadDeploymentEnv({ envPath: fileURLToPath(envPath), requirePat: false })
+    );
+
+    expect(env.runnerVersion).toBe(canonical);
+    expect(env.raw.RUNNER_VERSION).toBe(canonical);
+  });
+
   test("loads defaults when no .env file exists", () => {
     const env = withEnv(
       {
-        GITHUB_PAT: undefined
+        GITHUB_PAT: undefined,
+        RUNNER_VERSION: undefined
       },
       () =>
         loadDeploymentEnv({
@@ -55,7 +68,7 @@ describe("loadDeploymentEnv", () => {
 
     expect(env.githubApiUrl).toBe("https://api.github.com");
     expect(env.composeProjectName).toBe("github-runner-fleet");
-    expect(env.runnerVersion).toBe("2.338.2");
+    expect(env.runnerVersion).toBe("2.339.0");
     expect(env.githubPat).toBeUndefined();
     expect(env.raw).toMatchObject({
       GITHUB_API_URL: "https://api.github.com",
@@ -82,7 +95,7 @@ describe("loadDeploymentEnv", () => {
       LUME_RUNNER_BASE_DIR: `${os.homedir()}/Library/Application Support/github-runner-fleet/lume`,
       LUME_RUNNER_ENV_FILE: `${os.homedir()}/Library/Application Support/github-runner-fleet/lume/runner.env`,
       COMPOSE_PROJECT_NAME: "github-runner-fleet",
-      RUNNER_VERSION: "2.338.2"
+      RUNNER_VERSION: "2.339.0"
     });
   });
 
