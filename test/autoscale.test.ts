@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { decideAutoscale, decideWebhookAutoscale } from "../src/lib/autoscale.js";
+import { decideAutoscale, decideQueuedJobAutoscale } from "../src/lib/autoscale.js";
 
 const scaling = {
   min: 2,
@@ -9,24 +9,22 @@ const scaling = {
 };
 
 describe("decideAutoscale", () => {
-  test("maps webhook signals through the polling controller rules", () => {
-    expect(decideWebhookAutoscale({
-      signal: "scale-up",
+  test("queued deliveries request one slot up to the configured maximum", () => {
+    expect(decideQueuedJobAutoscale({
       poolKey: "synology-private",
       currentSize: 2,
       scaling,
       cooldownElapsedSeconds: 0
     })).toMatchObject({ action: "scale-up", targetSize: 3, queuedJobs: 3 });
 
-    expect(decideWebhookAutoscale({
-      signal: "scale-down",
+    expect(decideQueuedJobAutoscale({
       poolKey: "synology-private",
-      currentSize: 3,
+      currentSize: 4,
       scaling,
-      cooldownElapsedSeconds: 120,
-      queuedJobs: 1
-    })).toMatchObject({ action: "none", targetSize: 3, queuedJobs: 1 });
+      cooldownElapsedSeconds: 120
+    })).toMatchObject({ action: "none", targetSize: 4, queuedJobs: 3 });
   });
+
   test("scales up when queued jobs reach the configured threshold", () => {
     expect(
       decideAutoscale({

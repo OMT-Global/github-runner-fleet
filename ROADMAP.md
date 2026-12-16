@@ -10,9 +10,9 @@ This is the high-level operator view. GitHub issues are the execution source of 
 - Drain/re-registration correctness, Lume teardown, bounded remote I/O, and durable audit records: [#152](https://github.com/OMT-Global/github-runner-fleet/issues/152) through [#156](https://github.com/OMT-Global/github-runner-fleet/issues/156).
 - Docker API compatibility for the public Linux plane: [#164](https://github.com/OMT-Global/github-runner-fleet/issues/164).
 
-### Access Gate
+### macOS Runner Isolation
 
-CloudCurator access to the isolated public macOS pool is tracked in [#166](https://github.com/OMT-Global/github-runner-fleet/issues/166). This requires organization runner-group administration and remains an explicit human-controlled gate.
+Route all public macOS jobs to GitHub-hosted runners under the [runner policy](docs/tier-a-runner-policy.md). Verify that the default Lume group and every slot override exclude public repositories ([#166](https://github.com/OMT-Global/github-runner-fleet/issues/166)).
 
 ## Next
 

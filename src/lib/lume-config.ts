@@ -243,6 +243,9 @@ function buildSlots(pool: LumePoolConfig, baseDir: string): LumeSlotManifest[] {
 }
 
 function normalizeLabels(labels: string[]): string[] {
+  if (labels.some((label) => label.toLowerCase() === "public")) {
+    throw new Error("Lume pools are private and cannot advertise the public label");
+  }
   return uniqueRunnerLabels(["self-hosted", "macOS", "ARM64", "private"], labels);
 }
 
@@ -256,6 +259,7 @@ export function lumeRunnerGroupExpectations(config: ResolvedLumeConfig) {
     .map((runnerGroup) => ({
       poolKey: config.pool.key,
       organization: config.pool.organization,
-      runnerGroup
+      runnerGroup,
+      allowsPublicRepositories: false
     }));
 }

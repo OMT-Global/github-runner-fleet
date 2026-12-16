@@ -112,6 +112,7 @@ RUN case "${TARGETARCH}" in \
     && chown -R runner:runner ${RUNNER_SOURCE_HOME} /home/runner
 
 COPY scripts/lib/github-runner-common.sh /usr/local/lib/github-runner-common.sh
+COPY --chmod=0755 docker/verify-docker-api.sh /usr/local/bin/verify-docker-api.sh
 COPY docker/runner-entrypoint.sh /usr/local/bin/runner-entrypoint.sh
 
 RUN chmod 0755 /usr/local/lib/github-runner-common.sh /usr/local/bin/runner-entrypoint.sh
