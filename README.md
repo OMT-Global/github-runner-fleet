@@ -30,7 +30,7 @@ Self-hosted GitHub runner infrastructure for Synology shell-only pools, Linux Do
 | Now | Drain, teardown, deadline, and audit reliability | [#152](https://github.com/OMT-Global/github-runner-fleet/issues/152)–[#156](https://github.com/OMT-Global/github-runner-fleet/issues/156) |
 | Next | Reusable CI, security, and release workflows | [#117](https://github.com/OMT-Global/github-runner-fleet/issues/117) |
 | Next | Event-driven autoscaling | [#119](https://github.com/OMT-Global/github-runner-fleet/issues/119) |
-| Human gate | Repository access to isolated public macOS runners | [#166](https://github.com/OMT-Global/github-runner-fleet/issues/166) |
+| Policy | Keep public macOS jobs on GitHub-hosted runners and Lume groups private | [#166](https://github.com/OMT-Global/github-runner-fleet/issues/166) |
 
 The roadmap doc keeps the operator view short; the GitHub issues are the execution-level source of truth.
 
@@ -168,7 +168,7 @@ pnpm reconcile-github-access -- --config config/pools.yaml --env .env --apply
 
 The reconciliation is intentionally additive only. It fails closed on group-policy drift, repository redirects, and unexpected access; it never removes repositories or changes runner-group visibility/public-repository policy.
 
-6. Render the compose file:
+6. Render the Compose file from the current configuration. The repository root has no default Compose file. Keep generated files local and render them again after a config or release change.
 
 ```bash
 pnpm render-compose -- --config config/pools.yaml --env .env --output docker-compose.generated.yml
@@ -178,15 +178,7 @@ The sample config uses `architecture: auto`, which lets Docker pull the native i
 
 If you set `resources.cpus` or `resources.pidsLimit`, `validate-config` and `render-compose` will warn because many Synology kernels reject Docker NanoCPUs, CPU CFS quotas, and PID cgroup limits. The sample config omits both limits for that reason.
 
-7. Build the runner image:
-
-```bash
-./scripts/build-image.sh ghcr.io/your-org/github-runner-fleet:0.2.3 --push
-```
-
-When `--push` is used without an explicit `--platform`, the helper now defaults to `linux/amd64,linux/arm64` so the same tag works across Intel and ARM Synology models. A single-arch tag combined with the wrong `platform` or `architecture` setting will fail at startup with `Exec format error`.
-
-Before you deploy a pushed tag, validate that the configured image tag is actually present in GHCR:
+7. Check the configured image against the [verified release](docs/release-recovery.md#published-linux-image). Synology and Linux Docker use the same published multi-architecture image. The following command checks that the tag exists in GHCR. See the release record for signature and attestation evidence.
 
 ```bash
 pnpm validate-image -- --config config/pools.yaml --env .env
@@ -330,7 +322,18 @@ To keep the repository release and GHCR image tag aligned, merge the version bum
 
 ## Automated Linux Pool Reconciliation
 
-Ephemeral Linux runners do not update themselves in place. The safe update boundary is the pool controller: it verifies that the configured GHCR image tag exists, drains active jobs, pulls the image, recreates the Compose services, and records the verified package version ID. New containers then register from the updated image; the container that just finished a job is still deregistered and discarded normally.
+The pool controller updates ephemeral Linux runners between jobs. Configure a
+released `ghcr.io/<owner>/<repo>:X.Y.Z` image on both planes. The controller
+requires GitHub.com package, release, tag and attestation read access, runner
+administration for drains, and a current GitHub CLI with `gh attestation verify`.
+Configure registry pull access on the controller and each target host.
+
+The controller resolves the GHCR package digest, checks the published stable
+release and lightweight tag point to the same commit, and verifies signed SLSA
+provenance for that digest from the hosted `release-image.yml` workflow on
+`main` at that commit. It caches the pinned image on **every** target that needs
+an update before starting any drain. A verification or pull failure leaves the
+existing registrations and Compose files untouched.
 
 Run the reconciler from a dedicated, trusted checkout after a verified release, or from a bounded host timer:
 
@@ -345,9 +348,29 @@ pnpm reconcile-linux-pool -- \
   --timeout 15m
 ```
 
-Use `--dry-run` to verify the configured image tags without draining or changing a pool. The reconciler is serialized by the lock path, skips a plane whose image tag and verified package version ID are already recorded, removes stale lock directories only when their recorded process is no longer running, and writes state atomically only after a successful drain and reinstall. A failed image lookup, drain, or deployment leaves the previous pool running and does not advance that plane's state.
+Use `--dry-run` to verify release identity and provenance without contacting
+deployment hosts or draining runners. Before any planned reinstall (including
+`--dry-run` and `--force`), the controller reads `.runner-version` at the verified
+release commit, not from its own checkout. It requires the pin to appear in the
+latest 50 upstream releases as a stable version. Missing data, unknown age of
+a superseded pin, or 21 days since the first newer stable release blocks both
+planes before pulling. Check release metadata or select a newer image and retry.
+An unchanged deployment needs no additional freshness lookup.
 
-The command can target `synology`, `linux-docker`, or `both`. It always forces image pull, service recreation, and orphan removal for the selected Linux plane. It should be triggered by a release controller or host timer; the `workflow_job: completed` webhook may request reconciliation, but must not mutate a live runner directly.
+A successful reinstall records the image
+tag, package version ID and digest atomically per plane. A repeat signal skips
+unchanged planes. Legacy state without a digest triggers one reinstall. Use
+`--force` to reapply a verified release. After a drain timeout or deployment
+failure, inspect the affected plane before retrying. Its state does not advance,
+but idle registrations may already have been removed.
+
+Choose `synology`, `linux-docker`, or `both`. A release controller or bounded
+timer must use a shared state and lock path across invocations. Any existing
+lock blocks reconciliation, even if its owner file is missing. After a crash,
+confirm the owner process and remote tasks have stopped before clearing that
+lock manually. The controller recreates drained services by digest and leaves
+unmanaged orphan services alone. The `workflow_job: completed` webhook may
+request reconciliation but must not mutate a live runner directly.
 
 Recommended workflow labels:
 
@@ -394,12 +417,20 @@ The Lume flow is:
 Slot workers are supervised by a zombie-listener watchdog. A cloned slot never reuses runner registration from the base image or a prior generation: the guest bootstrap kills inherited `Runner.Listener`/`Runner.Worker` processes, removes stale `.runner`/`.credentials` state (audit events `stale_runner_process_killed` and `stale_runner_registration_removed`), and always re-runs `config.sh` with a fresh ephemeral registration token. While the bootstrap session runs, the slot worker probes the guest over `lume ssh` every `LUME_WATCHDOG_INTERVAL_SECONDS` (60s default). A listener whose `_diag` output has been silent for more than `LUME_WATCHDOG_STALE_SECONDS` (900s) while matching jobs are queued (`pnpm lume-queued-jobs`), or for more than `LUME_WATCHDOG_HARD_STALE_SECONDS` (3600s) regardless of queue visibility, is declared a zombie: the worker logs the verdict, writes a `runner_zombie_recycled` audit event, terminates the bootstrap session, and recycles the slot VM without host-side `pkill`. `LUME_WATCHDOG_MAX_PROBE_FAILURES` (3) consecutive failed probes recycle the slot as `runner_unreachable_recycled`. `lume stop`/`lume delete` in recycle paths are timeout-guarded via `LUME_VM_STOP_TIMEOUT_SECONDS` (120s) and `LUME_VM_DELETE_TIMEOUT_SECONDS` (180s); a hung stop escalates to killing the tracked `lume run` process so one poisoned VM operation cannot stall the pool.
 
 Optional `pool.slotRunnerGroups` maps one-based slot numbers to runner-group names.
-For example, `slotRunnerGroups: {"2": macos-public-trusted}` retains the pool's
+For example, `slotRunnerGroups: {"2": macos-isolated}` retains the pool's
 `runnerGroup` default for slot 1 while each new slot-2 registration uses the
-override. Zero, non-integer, and out-of-pool slot keys are rejected. GitHub
-validation checks every configured target; telemetry reports the effective
-slot group. This changes registration targets only: provision repository access
-and immutable workflow restrictions separately before admitting workloads.
+override. Zero, non-integer, and out-of-pool slot keys are rejected. Telemetry
+reports the effective slot group.
+
+Lume pools always carry the `private` label and reject `public` in any case.
+Use GitHub-hosted macOS runners for public repositories. Before starting workers,
+run `validate-lume-github` to check the default group and every slot override.
+Each group must explicitly report `allows_public_repositories: false` in GitHub.
+An authenticated `doctor lume` performs the same check. Without GitHub auth,
+`doctor` skips it. These read-only checks neither change access nor run
+automatically during installation. Configure repository access and workflow
+restrictions separately.
+
 Keep machine-specific overrides outside source control. Existing workers load
 configuration at startup; drain/restart only the affected idle worker using
 the normal operational procedure. This source change does not restart a host,

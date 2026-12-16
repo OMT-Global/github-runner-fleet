@@ -24,6 +24,35 @@ This plane exists for private-repo workflows that need real Linux Docker semanti
 
 Use GitHub-hosted runners for every public repository job.
 
+## Docker compatibility and private pool refresh
+
+Before registration, the runner executes `docker version` under the same account
+as the job. The [negotiated client API](https://docs.docker.com/reference/cli/docker/version/)
+and the server API must both be at least 1.44. The client must also fall within
+the daemon's supported API range. Set `DOCKER_MIN_SERVER_API_VERSION` higher
+to require a newer daemon. A failed negotiation or malformed report stops
+registration. Check socket access and the versions in the container log before
+retrying.
+
+The [v0.2.3 release smoke test](https://github.com/OMT-Global/github-runner-fleet/actions/runs/44623935742/job/135912648070)
+reported Docker CLI 29.10.0 and Engine 29.4.2, both using API 1.54, and built a
+scratch image. That run covered the release build environment. The stricter
+startup and smoke checks apply to images built from this revision onward.
+
+To refresh the dedicated private pool, follow these steps.
+
+1. Verify the [release digest and provenance](release-recovery.md), then check
+   that the rendered Compose file targets the reviewed image and private pool.
+2. Drain each affected pool and wait for busy jobs to complete. For the default
+   pool, run `pnpm drain-pool -- --pool linux-docker-private --plane linux-docker --linux-config config/linux-docker-runners.yaml --env .env --timeout 15m`.
+   Stop if draining fails or times out.
+3. Run the install command below with `LINUX_DOCKER_INSTALL_PULL_IMAGES=true`
+   and `LINUX_DOCKER_INSTALL_FORCE_RECREATE=true` to pull the image and recreate
+   services. Restarting existing containers reuses their old image.
+4. Check the installed image digest against the release, confirm fresh runner
+   registrations and inspect the Docker preflight logs. Run a private workflow
+   that executes `docker version` and `docker build` before resuming normal work.
+
 ## Operator Commands
 
 ```bash

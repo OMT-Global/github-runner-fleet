@@ -7,4 +7,6 @@ coverage/
 reports/mutation/
 .stryker-tmp/
 docker-compose.generated.yml
+docker-compose.linux-docker.yml
+docker-compose.windows.yml
 *.log

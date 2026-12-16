@@ -68,7 +68,10 @@ describe("Dockerfile packaging", () => {
     const smoke = fs.readFileSync(path.resolve("scripts/smoke-test.sh"), "utf8");
 
     expect(smoke).toContain("-v /var/run/docker.sock:/var/run/docker.sock");
-    expect(smoke).toContain("server_api={{.Server.APIVersion}}");
+    expect(smoke).toContain("/usr/local/bin/verify-docker-api.sh");
+    expect(fs.readFileSync("docker/Dockerfile", "utf8")).toContain(
+      "COPY --chmod=0755 docker/verify-docker-api.sh /usr/local/bin/verify-docker-api.sh"
+    );
     expect(smoke).toContain('printf "docker-api-smoke\\n" > "${build_dir}/marker"');
     expect(smoke).toContain("COPY marker /marker");
     expect(smoke).toContain("docker build --tag github-runner-fleet-api-smoke:local");
