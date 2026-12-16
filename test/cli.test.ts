@@ -1284,6 +1284,35 @@ describe("cli integration", () => {
     }
   });
 
+  test.each([true, undefined, "false"])(
+    "rejects Lume group with allows_public_repositories=%j even with selected visibility",
+    async (access) => {
+      const fixture = createCliFixture();
+      const fetchMock = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          runner_groups: [{
+            id: 7,
+            name: "macos-private",
+            visibility: "selected",
+            allows_public_repositories: access
+          }]
+        })
+      }));
+      vi.stubGlobal("fetch", fetchMock);
+      const result = await invokeCli([
+        "validate-lume-github", "--env", fixture.envPath, "--config", fixture.lumeConfigPath
+      ]);
+      expect(result.error).toMatchObject({
+        message: expect.stringMatching(/macos-private.*allows_public_repositories=false/)
+      });
+      expect(result.stdout).toBe("");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: "GET" }));
+    }
+  );
+
   test("validates Lume config and renders slot manifests in JSON and shell formats", async () => {
     const fixture = createCliFixture();
 
@@ -1318,6 +1347,7 @@ describe("cli integration", () => {
               {
                 id: 7,
                 name: "macos-private",
+                allows_public_repositories: false,
                 visibility: "selected",
                 default: false
               }

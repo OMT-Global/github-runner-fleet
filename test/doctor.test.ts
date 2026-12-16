@@ -207,6 +207,7 @@ pools:
                 {
                   id: 4,
                   name: "macos-private",
+                  allows_public_repositories: false,
                   visibility: "selected",
                   default: false
                 }
@@ -729,6 +730,7 @@ pool:
                 {
                   id: 2,
                   name: "macos-private",
+                  allows_public_repositories: false,
                   visibility: "selected",
                   default: false
                 }
@@ -830,6 +832,7 @@ pool:
                 {
                   id: 2,
                   name: "macos-private",
+                  allows_public_repositories: false,
                   visibility: "selected",
                   default: false
                 }
@@ -1316,7 +1319,12 @@ pools:
     );
   });
 
-  test.each([true, false])("names every Lume group when override exists=%s", async (overrideExists) => {
+  test.each([
+    { override: { allows_public_repositories: false }, status: "pass" },
+    { override: { allows_public_repositories: true }, status: "fail" },
+    { override: {}, status: "fail" },
+    { override: null, status: "fail" }
+  ])("checks Lume slot group access for override=$override", async ({ override, status }) => {
     const directory = createTempDir();
     const envPath = path.join(directory, ".env");
     const lumePath = path.join(directory, "lume.yaml");
@@ -1340,18 +1348,21 @@ pool:
       if (!url.includes("/actions/runner-groups")) throw new Error(`unexpected URL: ${url}`);
       return { ok: true, status: 200, text: async () => JSON.stringify({
         runner_groups: [
-          { id: 1, name: "macos-private", default: false },
-          ...(overrideExists ? [{ id: 2, name: "macos-isolated", default: false }] : [])
+          { id: 1, name: "macos-private", default: false, allows_public_repositories: false },
+          ...(override ? [{ id: 2, name: "macos-isolated", default: false, ...override }] : [])
         ]
       }) };
     });
     const report = await runDoctor({ mode: "lume", envPath, lumeConfigPath: lumePath, fetchImpl: fetchMock });
     const check = findCheck(report, "lume-runner-group");
-    expect(check.status).toBe(overrideExists ? "pass" : "fail");
-    expect(check.summary).toBe(overrideExists
+    expect(check.status).toBe(status);
+    expect(check.summary).toBe(status === "pass"
       ? "verified Lume runner group macos-private, macos-isolated in GitHub"
       : "failed Lume runner-group verification for macos-private, macos-isolated");
-    if (!overrideExists) expect(check.detail).toContain("macos-isolated");
+    if (status === "fail") {
+      expect(check.detail).toContain("macos-isolated");
+      if (override) expect(check.detail).toContain("allows_public_repositories=false");
+    }
     expect(renderDoctorReport(report)).toContain(check.summary);
   });
 
@@ -1392,7 +1403,7 @@ pool:
           status: 200,
           text: async () =>
             JSON.stringify({
-              runner_groups: [{ id: 1, name: "macos-private", default: false }]
+              runner_groups: [{ id: 1, name: "macos-private", default: false, allows_public_repositories: false }]
             })
         };
       }
