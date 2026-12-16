@@ -1,4 +1,5 @@
-import { buildGitHubApiHeaders, githubRequest, verifyContainerImageTag } from "./github.js";
+import { assessRunnerFreshness } from "./runner-version.js";
+import { buildGitHubApiHeaders, fetchRunnerReleases, githubRequest, verifyContainerImageTag } from "./github.js";
 import { runBoundedCommand } from "./process.js";
 
 export type LinuxReconcilePlane = "synology" | "linux-docker";
@@ -92,7 +93,36 @@ export async function verifyLinuxRelease(apiUrl: string, token: string, imageRef
   ], `release provenance verification failed for ${pinnedRef}`, {
     env: { ...process.env, GH_TOKEN: token }
   });
-  return { imageRef, versionId, digest, pinnedRef };
+
+  // The controller may already have upgraded. Read the selected build's pin
+  // only if at least one plane needs this release (including a dry run).
+  const checkRunnerFreshness = async () => {
+    try {
+      const file = await get(`contents/.runner-version?ref=${source}`);
+      if (file?.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string") {
+        throw new Error("expected a .runner-version file");
+      }
+      const content = file.content.replace(/\s/g, "");
+      const bytes = Buffer.from(content, "base64");
+      const pin = bytes.toString("utf8").trim();
+      if (bytes.toString("base64") !== content || !/^\d+\.\d+\.\d+$/.test(pin)) {
+        throw new Error("invalid .runner-version");
+      }
+      const releases = await fetchRunnerReleases(apiUrl, token);
+      if (!releases.some((r) => !r.draft && !r.prerelease && r.version === pin)) {
+        throw new Error(`cannot confirm stable runner ${pin} in recent release history`);
+      }
+      const status = assessRunnerFreshness(pin, releases);
+      if (status.outdated && (status.ageDays === undefined || status.ageDays >= 21)) {
+        const age = status.ageDays === undefined ? "unknown age" : `${status.ageDays} days`;
+        throw new Error(`runner ${pin} superseded by ${status.supersededBy} (${age}; limit 21 days)`);
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "lookup failed";
+      throw new Error(`runner freshness blocked for ${imageRef} at ${source}: ${detail}. Check release data or select a newer image.`);
+    }
+  };
+  return { imageRef, versionId, digest, pinnedRef, checkRunnerFreshness };
 }
 
 export function emptyLinuxReconcileState(): LinuxReconcileState {

@@ -357,7 +357,15 @@ pnpm reconcile-linux-pool -- \
 ```
 
 Use `--dry-run` to verify release identity and provenance without contacting
-deployment hosts or draining runners. A successful reinstall records the image
+deployment hosts or draining runners. Before any planned reinstall (including
+`--dry-run` and `--force`), the controller reads `.runner-version` at the verified
+release commit, not from its own checkout. It requires the pin to appear in the
+latest 50 upstream releases as a stable version. Missing data, unknown age of
+a superseded pin, or 21 days since the first newer stable release blocks both
+planes before pulling. Check release metadata or select a newer image and retry.
+An unchanged deployment needs no additional freshness lookup.
+
+A successful reinstall records the image
 tag, package version ID and digest atomically per plane. A repeat signal skips
 unchanged planes. Legacy state without a digest triggers one reinstall. Use
 `--force` to reapply a verified release. After a drain timeout or deployment

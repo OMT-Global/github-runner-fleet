@@ -1022,10 +1022,12 @@ async function reconcileLinuxPoolCommand(args: string[]): Promise<void> {
       throw new Error("both Linux planes must select the same release image");
     }
     const [imageRef] = images;
-    const { versionId, digest, pinnedRef } = await verifyLinuxRelease(env.githubApiUrl, token, imageRef);
+    const { versionId, digest, pinnedRef, checkRunnerFreshness } =
+      await verifyLinuxRelease(env.githubApiUrl, token, imageRef);
 
     // Prepare every target from the same snapshots we verified. No configuration
     // is re-read after draining starts, even if another controller edits a file.
+    let needsApply = false;
     const targets = configs.map((target) => {
       const { plane, config } = target;
       const decision = decideLinuxReconcile({
@@ -1041,12 +1043,18 @@ async function reconcileLinuxPoolCommand(args: string[]): Promise<void> {
         status: decision.action === "skip" ? "current" : "would-apply"
       };
       reports.push(report);
-      if (decision.action === "skip" || dryRun) return;
+      if (decision.action === "skip") return;
+      needsApply = true;
+      if (dryRun) return;
 
       for (const pool of config.pools) pool.imageRef = pinnedRef;
       const install = prepareLinuxReconcileInstall(target, args, env, pinnedRef);
       return { plane, config, report, install };
     });
+
+    if (needsApply) {
+      await checkRunnerFreshness();
+    }
 
     // Even a valid release may be unavailable from one of the deployment hosts.
     // Cache the exact digest everywhere before removing any runner registration.

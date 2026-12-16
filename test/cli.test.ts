@@ -261,6 +261,38 @@ describe("cli integration", () => {
   describe("Linux pool reconciliation", () => {
     afterEach(() => vi.unstubAllGlobals());
 
+    test.each([
+      ["stale", "2026-12-31T10:41:56Z", true],
+      ["stale", "2026-12-31T10:41:57Z", false],
+      ["stale", "2027-01-09T10:41:57Z", false],
+      ["missing pin", "2026-12-31T10:41:56Z", false],
+      ["bad pin", "2026-12-31T10:41:56Z", false],
+      ["unknown date", "2026-12-31T10:41:56Z", false],
+      ["unlisted pin", "2026-12-31T10:41:56Z", false],
+      ["missing history", "2026-12-31T10:41:56Z", false],
+      ["current", "2027-01-09T10:41:57Z", true]
+    ] as const)("checks selected runner freshness: %s at %s", async (scenario, now, allowed) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(now));
+      const { args, state, events, plans } = reconcileFixture(scenario);
+      fs.appendFileSync(args[2], "\nRUNNER_VERSION=2.339.0\n");
+      for (const flags of allowed ? [["--dry-run"], []] : [["--dry-run"], [], ["--force"]]) {
+        events.length = 0;
+        const result = await invokeCli([...args, ...flags]);
+        if (allowed) {
+          expect(result.error).toBeUndefined();
+          const status = flags.includes("--dry-run") ? "would-apply" : "applied";
+          expect(JSON.parse(result.stdout).results.map((r: any) => r.status)).toEqual([status, status]);
+        } else {
+          expect(String(result.error)).toContain("runner freshness");
+          expect(events).toEqual(["verify"]);
+          expect(plans).toHaveLength(0);
+          expect(fs.existsSync(state)).toBe(false);
+          expect(fs.existsSync(`${state}.lock`)).toBe(false);
+        }
+      }
+    });
+
     test("dry-run verifies the exact release but never reaches a host or runner", async () => {
       const { args, state, events, digest } = reconcileFixture();
       const result = await invokeCli([...args, "--dry-run"]);
@@ -301,7 +333,11 @@ describe("cli integration", () => {
       });
       events.length = 0;
       fs.writeFileSync(synologyConfigPath, original);
+      vi.mocked(fetch).mockClear();
       const duplicate = await invokeCli(args);
+      expect(vi.mocked(fetch).mock.calls.some(([url]) =>
+        /contents\/\.runner-version|actions\/runner\/releases/.test(String(url))
+      )).toBe(false);
       expect(duplicate.error).toBeUndefined();
       expect(JSON.parse(duplicate.stdout).results.map((r: any) => r.status)).toEqual(["current", "current"]);
       expect(events).toEqual(["verify"]);
@@ -2375,6 +2411,21 @@ function reconcileFixture(failure = "") {
   const runner = { name: "synology-private-runner-01", id: 301, status: "online" };
   let poll = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
+    if (url === `https://api.github.com/repos/example/github-runner-fleet/contents/.runner-version?ref=${source}`) {
+      if (failure === "missing pin") return json({}, 404);
+      const pins: Record<string, string> = {
+        "bad pin": "invalid", "unknown date": "2.338.2", stale: "2.338.2", "unlisted pin": "2.337.1"
+      };
+      const pin = pins[failure] ?? "2.339.0";
+      return json({ type: "file", encoding: "base64", content: Buffer.from(pin + "\n").toString("base64") });
+    }
+    if (url === "https://api.github.com/repos/actions/runner/releases?per_page=50") {
+      if (failure === "missing history") return json([]);
+      return json([
+        { tag_name: "v2.339.0", published_at: failure === "unknown date" ? null : "2026-12-10T10:41:57Z" },
+        { tag_name: "v2.338.2", published_at: "2026-11-20T09:00:00Z" }
+      ]);
+    }
     if (url.includes("/packages/container/")) {
       return json([{
         id: 41, name: failure === "missing digest" ? "invalid" : digest,
