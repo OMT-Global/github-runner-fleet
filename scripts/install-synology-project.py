@@ -53,8 +53,7 @@ def main() -> int:
     )
     options = plan["options"]
     deployment_script = plan["deploymentScript"]
-    compose_content = plan["composeContent"]
-    env_file_content = plan["envFileContent"]
+    pull_only = plan.get("pullOnly") is True
 
     _import_synology_api(connection.api_repo)
     from synology_api.docker_api import Docker
@@ -79,12 +78,13 @@ def main() -> int:
     task_id: int | None = None
     try:
         remote_log_path = f"{project.directory}/logs/{project.log_file_name}"
-        _upload_project_files(
-            file_station=file_station,
-            project=project,
-            compose_content=compose_content,
-            env_file_content=env_file_content,
-        )
+        if not pull_only:
+            _upload_project_files(
+                file_station=file_station,
+                project=project,
+                compose_content=plan["composeContent"],
+                env_file_content=plan["envFileContent"],
+            )
         task_name = f"codex-install-{project.name}-{int(time.time())}"
         task = scheduler.create_script_task(
             task_name=task_name,
@@ -100,7 +100,7 @@ def main() -> int:
         task_id = int(task["data"]["id"])
         scheduler.task_run(task_id=task_id, real_owner="root")
         task_result = _wait_for_task_result(scheduler, task_id, timeout_seconds=300)
-        project_state = _find_project_state(docker, project.name)
+        project_state = None if pull_only else _find_project_state(docker, project.name)
 
         if int(task_result.get("exit_code", 1)) != 0:
             raise RuntimeError(

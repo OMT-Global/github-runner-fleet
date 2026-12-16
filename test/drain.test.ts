@@ -8,7 +8,7 @@ describe("runner drain", () => {
       runner(102, "synology-private-runner-02", true)
     ];
     const fetchMock = vi.fn(async (url: string, init?: { method?: string }) => {
-      if (url.includes("runner-groups")) return runnerGroups();
+      if (url.includes("runner-groups?")) return runnerGroups();
       if (init?.method === "DELETE") {
         const id = Number(url.split("/").at(-1));
         inventory = inventory.filter((entry) => entry.id !== id);
@@ -75,13 +75,13 @@ describe("runner drain", () => {
       201
     ]);
     expect(
-      fetchMock.mock.calls.filter(([url]) => String(url).includes("actions/runners?"))
+      fetchMock.mock.calls.filter(([url]) => String(url).includes("actions/runner-groups/7/runners?"))
     ).toHaveLength(4);
   });
 
   test("is idempotent when configured runners are already absent", async () => {
     const fetchMock = vi.fn(async (url: string) =>
-      url.includes("runner-groups") ? runnerGroups() : runners([])
+      url.includes("runner-groups?") ? runnerGroups() : runners([])
     );
 
     await expect(
@@ -105,13 +105,13 @@ describe("runner drain", () => {
       })
     );
     expect(
-      fetchMock.mock.calls.filter(([url]) => String(url).includes("actions/runners?"))
+      fetchMock.mock.calls.filter(([url]) => String(url).includes("actions/runner-groups/7/runners?"))
     ).toHaveLength(2);
   });
 
   test("returns timeout while runners are still busy", async () => {
     const fetchMock = vi.fn(async (url: string) =>
-      url.includes("runner-groups")
+      url.includes("runner-groups?")
         ? runnerGroups()
         : runners([runner(101, "synology-private-runner-01", true)])
     );
@@ -146,7 +146,7 @@ describe("runner drain", () => {
     let now = 0;
     let inventoryCalls = 0;
     const fetchMock = vi.fn(async (url: string) => {
-      if (url.includes("runner-groups")) {
+      if (url.includes("runner-groups?")) {
         return runnerGroups();
       }
       inventoryCalls += 1;

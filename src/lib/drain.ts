@@ -1,7 +1,7 @@
 import {
   deleteOrganizationRunner,
   fetchOrganizationRunnerGroups,
-  fetchOrganizationRunners,
+  fetchOrganizationRunnerGroupRunners,
   type FetchLike
 } from "./github.js";
 
@@ -96,9 +96,12 @@ export async function drainRunnerPool(
     iteration += 1;
     let inventory;
     try {
-      inventory = await fetchOrganizationRunners(
+      // Organization-wide inventory can omit runner_group_id. A missing
+      // group field must never turn a busy target into an absent one.
+      inventory = await fetchOrganizationRunnerGroupRunners(
         options.apiUrl,
         options.organization,
+        group.id,
         options.token,
         fetchImpl,
         { deadlineMs: deadline, now, sleep }
@@ -109,10 +112,12 @@ export async function drainRunnerPool(
       }
       throw error;
     }
-    const runners = inventory.filter(
-      (runner) =>
-        runner.runnerGroupId === group.id && runnerNameSet.has(runner.name)
-    );
+    const runners = inventory.filter((runner) => runnerNameSet.has(runner.name));
+    for (const runner of runners) {
+      if (runner.runnerGroupId !== group.id || typeof runner.busy !== "boolean") {
+        throw new Error(`cannot establish drain safety for runner ${runner.name}`);
+      }
+    }
 
     const busy = runners
       .filter((runner) => runner.busy)
