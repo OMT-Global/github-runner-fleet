@@ -1,6 +1,6 @@
 version: 1
 image:
-  repository: ghcr.io/OMT-Global/github-runner-fleet
+  repository: ghcr.io/omt-global/github-runner-fleet
   tag: 0.2.3
 
 pools:
