@@ -68,7 +68,7 @@
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "4.1.4",
     "fast-check": "^4.11.0",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^4.1.4"
   },
