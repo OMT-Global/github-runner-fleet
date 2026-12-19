@@ -133,6 +133,7 @@ verify_docker_cli() {
   log "verifying Docker CLI and daemon API compatibility for the linux-docker plane"
 
   docker_cmd run --rm \
+    --env "DOCKER_MIN_SERVER_API_VERSION=${DOCKER_MIN_SERVER_API_VERSION:-1.44}" \
     -v /var/run/docker.sock:/var/run/docker.sock \
     --entrypoint /bin/bash \
     "${IMAGE_REF}" \

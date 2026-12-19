@@ -241,3 +241,46 @@ describe("runner registration smoke harness", () => {
     expect(script).toContain("verify_docker_cli");
   });
 });
+
+
+describe("smoke Docker API floor forwarding", () => {
+  test.each([undefined, "", "1.55", "latest", "1.40", " 1.55 ", "1.55 extra"])(
+    "passes floor %j as one explicit environment argument before the image",
+    (floor) => {
+      const script = fs.readFileSync(path.resolve("scripts/smoke-test.sh"), "utf8");
+      const functionSource = script.match(/^verify_docker_cli\(\) \{\n[\s\S]*?^\}/m)?.[0];
+      expect(functionSource).toBeDefined();
+      const result = spawnSync("bash", ["--noprofile", "--norc", "-c", `
+set -euo pipefail
+log() { :; }
+docker_cmd() { printf '%s\\0' "$@"; }
+IMAGE_REF=fixture-smoke-image:local
+${functionSource}
+verify_docker_cli
+`], {
+        cwd: makeTempRoot(),
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          PATH: "/usr/bin:/bin",
+          ...(floor === undefined ? {} : { DOCKER_MIN_SERVER_API_VERSION: floor }),
+        },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout.endsWith("\0")).toBe(true);
+      const args = result.stdout.split("\0").slice(0, -1);
+      const envIndex = args.indexOf("--env");
+      const imageIndex = args.indexOf("fixture-smoke-image:local");
+      expect(args.slice(0, 2)).toEqual(["run", "--rm"]);
+      expect(args.filter((arg) => arg === "--env")).toHaveLength(1);
+      expect(envIndex).toBeGreaterThan(-1);
+      expect(imageIndex).toBeGreaterThan(envIndex + 1);
+      expect(args[envIndex + 1]).toBe(`DOCKER_MIN_SERVER_API_VERSION=${floor || "1.44"}`);
+      expect(args.filter((arg) => arg.startsWith("DOCKER_MIN_SERVER_API_VERSION=")))
+        .toEqual([`DOCKER_MIN_SERVER_API_VERSION=${floor || "1.44"}`]);
+      expect(args[imageIndex + 1]).toBe("-lc");
+    }
+  );
+});
