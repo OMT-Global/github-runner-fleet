@@ -291,3 +291,29 @@ function createTempDir(): string {
   tempPaths.push(directory);
   return directory;
 }
+
+
+import { readCanonicalRunnerVersion } from "../src/lib/runner-version.js";
+
+test("checked-in Lume slots inherit and export canonical and alternate runner versions", () => {
+  const canonical = readCanonicalRunnerVersion();
+  const alternate = canonical === "0.0.0" ? "0.0.1" : "0.0.0";
+  for (const version of [canonical, alternate]) {
+    const env = {
+      ...deploymentEnv({ RUNNER_VERSION: version }),
+      runnerVersion: version
+    };
+    const config = loadLumeConfig(path.resolve("config/lume-runners.yaml"), env);
+    expect(config.pool.runnerVersion).toBe(version);
+    expect(config.slots).toHaveLength(config.pool.size);
+    expect(config.slots.length).toBeGreaterThan(0);
+    for (const slot of config.slots) {
+      const versionExports = renderLumeShellExports(config, slot.index)
+        .split("\n")
+        .filter((line) => line.startsWith("export RUNNER_VERSION="));
+      expect(versionExports, `slot ${slot.index}, version ${version}`).toEqual([
+        `export RUNNER_VERSION='${version}'`
+      ]);
+    }
+  }
+});
