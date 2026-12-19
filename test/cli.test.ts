@@ -2688,3 +2688,81 @@ pool:
     lumeConfigPath
   };
 }
+
+
+test("retries only Linux after Synology succeeds in a partial reconciliation", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-19T00:00:00Z"));
+  try {
+    // Nonempty scenario avoids the fixture's intentional config edit on pull.
+    const { args, state, events, digest, synologyConfigPath, linuxConfigPath } =
+      reconcileFixture("partial-linux-apply");
+    const configs = [synologyConfigPath, linuxConfigPath].map((file) => fs.readFileSync(file, "utf8"));
+    const commandMock = vi.mocked(commands.runBoundedCommand);
+    const originalMock = commandMock.getMockImplementation()!;
+    let failLinuxOnce = true;
+    commandMock.mockImplementation((...input) => {
+      const output = originalMock(...input);
+      if (input[0] === "ssh" && input[1].at(-1)?.includes("./deploy-linux-docker.sh") && failLinuxOnce) {
+        failLinuxOnce = false;
+        throw new Error("synthetic Linux apply failure");
+      }
+      return output;
+    });
+    const reads = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    const expectFreshnessReads = () => {
+      expect(reads().some((url) => url.includes("contents/.runner-version"))).toBe(true);
+      expect(reads().some((url) => url.includes("actions/runner/releases"))).toBe(true);
+    };
+    const failed = await invokeCli(args);
+    expect(String(failed.error)).toContain("synthetic Linux apply failure");
+    expect(failLinuxOnce).toBe(false);
+    expect(events).toEqual([
+      "verify", "pull-synology", "pull-linux", "busy", "idle", "cordon",
+      "apply-synology", "apply-linux"
+    ]);
+    expectFreshnessReads();
+    expect(fs.existsSync(`${state}.lock`)).toBe(false);
+    const partial = JSON.parse(fs.readFileSync(state, "utf8"));
+    expect(Object.keys(partial.planes)).toEqual(["synology"]);
+    const receipt = partial.planes.synology;
+    expect(receipt).toEqual({ imageRef: "ghcr.io/example/github-runner-fleet:0.1.9",
+      versionId: 41, digest, reconciledAt: "2026-12-19T00:00:00.000Z" });
+    expect([synologyConfigPath, linuxConfigPath].map((file) => fs.readFileSync(file, "utf8"))).toEqual(configs);
+
+    events.length = 0;
+    vi.mocked(fetch).mockClear();
+    vi.setSystemTime(new Date("2026-12-19T00:01:00Z"));
+    const retry = await invokeCli(args);
+    expect(retry.error).toBeUndefined();
+    expect(JSON.parse(retry.stdout).results.map((result: any) => [result.plane, result.status]))
+      .toEqual([["synology", "current"], ["linux-docker", "applied"]]);
+    expect(events).toEqual(["verify", "pull-linux", "apply-linux"]);
+    expectFreshnessReads();
+    expect(reads().some((url) => url.includes("/runner-groups/7/runners?"))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+    expect(fs.existsSync(`${state}.lock`)).toBe(false);
+    const saved = fs.readFileSync(state, "utf8");
+    const complete = JSON.parse(saved);
+    expect(Object.keys(complete.planes).sort()).toEqual(["linux-docker", "synology"]);
+    expect(complete.planes.synology).toEqual(receipt);
+    expect(complete.planes["linux-docker"]).toEqual({
+      imageRef: receipt.imageRef, versionId: 41, digest, reconciledAt: "2026-12-19T00:01:00.000Z"
+    });
+
+    events.length = 0;
+    vi.mocked(fetch).mockClear();
+    vi.setSystemTime(new Date("2026-12-19T00:02:00Z"));
+    const duplicate = await invokeCli(args);
+    expect(duplicate.error).toBeUndefined();
+    expect(JSON.parse(duplicate.stdout).results.map((result: any) => [result.plane, result.status]))
+      .toEqual([["synology", "current"], ["linux-docker", "current"]]);
+    expect(events).toEqual(["verify"]);
+    expect(reads().some((url) => /contents\/\.runner-version|actions\/runner\/releases/.test(url))).toBe(false);
+    expect(fs.readFileSync(state, "utf8")).toBe(saved);
+    expect(fs.existsSync(`${state}.lock`)).toBe(false);
+    expect([synologyConfigPath, linuxConfigPath].map((file) => fs.readFileSync(file, "utf8"))).toEqual(configs);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
