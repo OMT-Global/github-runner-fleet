@@ -12,9 +12,9 @@ function expectCodeqlPins(rgSecuritySteps: WorkflowStep[]) {
     .filter((uses): uses is string => uses?.startsWith("github/codeql-action/") ?? false)
     .map((uses) => uses.split("@")[1]);
   expect(codeqlActionVersions).toEqual([
-    "915412ff23e8b7659517e607487dbeae018f2934",
-    "915412ff23e8b7659517e607487dbeae018f2934",
-    "915412ff23e8b7659517e607487dbeae018f2934"
+    "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+    "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+    "536ab0cf61cdc964bbc218ac93b5274e7c297b2c"
   ]);
 
   const codeqlSteps = rgSecuritySteps.filter((step): step is { uses: string } =>
@@ -24,7 +24,7 @@ function expectCodeqlPins(rgSecuritySteps: WorkflowStep[]) {
   expect(codeqlVersions).toHaveLength(3);
   expect(new Set(codeqlVersions)).toEqual(
     new Set([
-      "915412ff23e8b7659517e607487dbeae018f2934"
+      "536ab0cf61cdc964bbc218ac93b5274e7c297b2c"
     ])
   );
   expect(codeqlSteps.map((step) => step.uses?.split("@")[0])).toEqual([
