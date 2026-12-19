@@ -536,3 +536,49 @@ describe("CI workflow", () => {
     expect(String(syntaxStep?.run)).toContain("bash -n scripts/lume/reconcile-pool.sh");
   });
 });
+
+describe("runner freshness report scope", () => {
+  const scripts = () => {
+    const workflow = YAML.parse(
+      fs.readFileSync(
+        path.resolve(".github/workflows/runner-version-freshness.yml"),
+        "utf8"
+      )
+    ) as { jobs: { freshness: { steps: Array<Record<string, unknown>> } } };
+    const steps = workflow.jobs.freshness.steps;
+    return {
+      alert: String(steps.find((step) => step.name === "Open or update the tracking issue")?.run),
+      recovery: String(steps.find((step) => step.name === "Close the tracking issue once fresh")?.run)
+    };
+  };
+
+  test("reports configured version evidence rather than deployed fleet state", () => {
+    const { alert, recovery } = scripts();
+    expect(alert).toContain("Configured runner version \\(.current)");
+    expect(alert).toContain("first newer release \\(.supersededBy // .latest)");
+    expect(alert).toContain('age in days: \\(.ageDays // "unknown")');
+    expect(alert).toContain("latest \\(.latest)");
+    expect(alert).toContain("Live runner versions and service state were not checked.");
+    expect(alert).not.toContain("Deployed runner");
+    expect(alert).toContain("without a usable JSON report");
+    expect(alert).toContain("configuration or release lookup errors");
+    expect(alert).toContain("freshness and live deployment remain unverified");
+    expect(alert).toContain("configured `RUNNER_VERSION` (default `.runner-version`)");
+    expect(alert).toContain("Verify live runner versions and rollout separately on every plane");
+    expect(alert).toContain("this report does not verify deployment");
+    expect(recovery).toContain("Configured-version freshness check passes for this run");
+    expect(recovery).toContain("This closes only the configured-version alert");
+    expect(recovery).toContain("live runner versions, rollout and service state were not verified");
+    expect(recovery).toContain("Verify them separately.");
+    expect(recovery).not.toContain("Runner freshness check passes again");
+  });
+
+  test("labels unknown, future, zero and past cutoffs as modeled, not observed routing", () => {
+    const { alert } = scripts();
+    expect(alert).toContain("Modeled 30-day disabled-update cutoff:");
+    expect(alert).toContain('if .daysUntilCutoff == null then "timing unknown (release age unavailable)"');
+    expect(alert).toContain('elif .daysUntilCutoff > 0 then "days remaining: \\(.daysUntilCutoff)"');
+    expect(alert).toContain('else "days past cutoff: \\(0 - .daysUntilCutoff) (0 means at the cutoff)" end');
+    expect(alert).not.toContain("GitHub stops routing jobs");
+  });
+});

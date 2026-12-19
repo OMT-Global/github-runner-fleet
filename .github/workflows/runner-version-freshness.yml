@@ -53,21 +53,21 @@ jobs:
           set -euo pipefail
           report="${RUNNER_TEMP}/freshness.json"
           if jq -e . "${report}" >/dev/null 2>&1; then
-            summary="$(jq -r '"Deployed runner \(.current) has been superseded by \(.supersededBy // .latest) for \(.ageDays // "an unknown number of") days (latest \(.latest)). GitHub stops routing jobs to disabled-update runners \(if .daysUntilCutoff == null then "30 days after a newer release" elif .daysUntilCutoff > 0 then "in \(.daysUntilCutoff) days" else "already — the cutoff passed \(-.daysUntilCutoff) days ago" end)."' "${report}")"
+            summary="$(jq -r '"Configured runner version \(.current): first newer release \(.supersededBy // .latest); age in days: \(.ageDays // "unknown"); latest \(.latest). Modeled 30-day disabled-update cutoff: \(if .daysUntilCutoff == null then "timing unknown (release age unavailable)" elif .daysUntilCutoff > 0 then "days remaining: \(.daysUntilCutoff)" else "days past cutoff: \(0 - .daysUntilCutoff) (0 means at the cutoff)" end). Live runner versions and service state were not checked."' "${report}")"
             details="$(printf '```json\n%s\n```' "$(cat "${report}")")"
           else
-            summary="The freshness check failed before it could report (release lookup error)."
+            summary="The configured-version freshness check failed without a usable JSON report. Inspect the run for configuration or release lookup errors; freshness and live deployment remain unverified."
             details=""
           fi
-          body="$(printf '%s\n\nUpdate `.runner-version` and `.runner-checksums` (`pnpm runner-release-manifest -- --checksums`), then roll every plane.\n\nRun: %s\n\n%s' "${summary}" "${RUN_URL}" "${details}")"
+          body="$(printf '%s\n\nReview configured `RUNNER_VERSION` (default `.runner-version`) and `.runner-checksums` (`pnpm runner-release-manifest -- --checksums`) as needed. Verify live runner versions and rollout separately on every plane; this report does not verify deployment.\n\nRun: %s\n\n%s' "${summary}" "${RUN_URL}" "${details}")"
           gh label create "${TRACKING_LABEL}" --repo "${GITHUB_REPOSITORY}" --color B60205 \
-            --description "Actions Runner client is nearing or past GitHub's update cutoff" --force >/dev/null
+            --description "Configured Actions Runner version freshness (not live fleet state)" --force >/dev/null
           existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --label "${TRACKING_LABEL}" --state open --json number --jq '.[0].number // empty')"
           if [[ -n "${existing}" ]]; then
             gh issue comment "${existing}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
           else
             gh issue create --repo "${GITHUB_REPOSITORY}" --label "${TRACKING_LABEL}" \
-              --title "Actions Runner client must be updated before GitHub's cutoff" --body "${body}"
+              --title "Review configured Actions Runner version freshness" --body "${body}"
           fi
 
       - name: Close the tracking issue once fresh
@@ -80,5 +80,5 @@ jobs:
           gh issue list --repo "${GITHUB_REPOSITORY}" --label "${TRACKING_LABEL}" --state open --json number --jq '.[].number' \
             | while read -r number; do
                 gh issue close "${number}" --repo "${GITHUB_REPOSITORY}" --reason completed \
-                  --comment "Runner freshness check passes again: ${RUN_URL}"
+                  --comment "Configured-version freshness check passes for this run: ${RUN_URL}. This closes only the configured-version alert; live runner versions, rollout and service state were not verified. Verify them separately."
               done
