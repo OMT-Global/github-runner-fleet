@@ -113,3 +113,71 @@ describe("runner freshness against GitHub's disabled-update window", () => {
     ).toThrow(/no stable/);
   });
 });
+
+
+describe("runner freshness date validation", () => {
+  const current = "2.339.0";
+  const now = new Date("2026-12-19T00:00:00Z");
+
+  test.each([false, true])("rejects malformed newer dates before selecting a release (reversed=%s)", (reversed) => {
+    const releases = [
+      { version: "2.340.1", publishedAt: "2026-12-18T00:00:00Z" },
+      { version: "2.340.0", publishedAt: "not-a-date" }
+    ];
+    expect(() => assessRunnerFreshness(current, reversed ? releases.reverse() : releases, now))
+      .toThrow("invalid runner release published_at: not-a-date");
+  });
+
+  test.each([false, true])("ignores malformed dates outside newer stable releases (reversed=%s)", (reversed) => {
+    const releases = [
+      { version: "2.338.0", publishedAt: "not-a-date" },
+      { version: current, publishedAt: "not-a-date" },
+      { version: "2.341.0", publishedAt: "not-a-date", draft: true },
+      { version: "2.342.0", publishedAt: "not-a-date", prerelease: true },
+      { version: "invalid-version", publishedAt: "not-a-date" },
+      { version: "2.340.1", publishedAt: "2026-12-18T00:00:00Z" }
+    ];
+    expect(assessRunnerFreshness(current, reversed ? releases.reverse() : releases, now)).toEqual({
+      current, latest: "2.340.1", outdated: true, supersededBy: "2.340.1",
+      supersededAt: "2026-12-18T00:00:00Z", ageDays: 1, daysUntilCutoff: 29
+    });
+  });
+
+  test("does not validate dates when current is already latest or newer", () => {
+    const releases = [{ version: current, publishedAt: "not-a-date" }];
+    for (const version of [current, "2.400.0"]) {
+      expect(assessRunnerFreshness(version, releases, now)).toEqual({
+        current: version, latest: current, outdated: false
+      });
+    }
+  });
+
+  test.each([false, true])("selects the earliest instant rather than version or timestamp spelling (reversed=%s)", (reversed) => {
+    const releases = [
+      { version: "2.340.0", publishedAt: "2026-12-01T00:00:00-02:00" },
+      { version: "2.340.1", publishedAt: "2026-12-01T01:00:00Z" },
+      { version: "2.340.2", publishedAt: "2026-12-18T00:00:00Z" }
+    ];
+    expect(assessRunnerFreshness(current, reversed ? releases.reverse() : releases, now)).toEqual({
+      current, latest: "2.340.2", outdated: true, supersededBy: "2.340.1",
+      supersededAt: "2026-12-01T01:00:00Z", ageDays: 17, daysUntilCutoff: 13
+    });
+  });
+
+  test.each([undefined, ""])("keeps incomplete dates unknown, including another malformed date (%s)", (publishedAt) => {
+    const undated = publishedAt === undefined
+      ? { version: "2.340.0" }
+      : { version: "2.340.0", publishedAt };
+    const releases = [
+      { version: "2.340.2", publishedAt: "2026-12-18T00:00:00Z" },
+      { version: "2.340.1", publishedAt: "not-a-date" },
+      undated
+    ];
+    for (const ordered of [releases, [...releases].reverse()]) {
+      expect(assessRunnerFreshness(current, ordered, now)).toEqual({
+        current, latest: "2.340.2", outdated: true, supersededBy: "2.340.0",
+        supersededAt: publishedAt, ageDays: undefined, daysUntilCutoff: undefined
+      });
+    }
+  });
+});
