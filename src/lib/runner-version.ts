@@ -99,6 +99,11 @@ export function assessRunnerFreshness(
     (release) => compareRunnerVersions(release.version, status.current) > 0
   );
   const dated = newer.filter((release) => release.publishedAt);
+  if (dated.length === newer.length) {
+    for (const release of dated) {
+      runnerReleaseAgeDays(release.publishedAt, now);
+    }
+  }
   const first =
     dated.length === newer.length
       ? dated.reduce((earliest, release) =>
