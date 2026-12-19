@@ -264,3 +264,55 @@ describe("release workflow supply chain", () => {
     }
   });
 });
+
+
+describe("release runner freshness gate", () => {
+  test("requires one mandatory 21-day check before immutable preflight and image publication", () => {
+    const workflow = YAML.parse(
+      fs.readFileSync(
+        path.resolve(".github/workflows/release-image.yml"),
+        "utf8"
+      )
+    ) as { jobs: Record<string, { steps: Array<Record<string, unknown>> }> };
+    const job = workflow.jobs.publish_and_verify;
+    expect(job).toBeDefined();
+    const steps = job.steps;
+    const checks = steps
+      .map((step, index) => ({ step, index }))
+      .filter(({ step }) =>
+        step.name === "Enforce runner release freshness" ||
+        (typeof step.run === "string" && step.run.includes("check-runner-version"))
+      );
+    expect(checks).toHaveLength(1);
+    const check = checks[0]!;
+    expect(check.step).toMatchObject({
+      name: "Enforce runner release freshness",
+      run: "pnpm check-runner-version -- --fail-after-days 21"
+    });
+    expect(check.step.if).toBeUndefined();
+    expect(check.step["continue-on-error"]).toBeUndefined();
+
+    const dependencies = [
+      steps.findIndex((step) => String(step.uses).startsWith("actions/setup-node@")),
+      steps.findIndex((step) => String(step.uses).startsWith("pnpm/action-setup@")),
+      steps.findIndex((step) => step.run === "pnpm install --frozen-lockfile")
+    ];
+    for (const index of dependencies) {
+      expect(index).toBeGreaterThan(-1);
+      expect(index).toBeLessThan(check.index);
+    }
+    const preflight = steps.findIndex((step) =>
+      step.name === "Preflight immutable release state" &&
+      typeof step.run === "string" &&
+      step.run.includes("node scripts/release-guard.mjs preflight")
+    );
+    const firstPush = steps.findIndex((step) =>
+      typeof step.run === "string" &&
+      step.run.includes("./scripts/build-image.sh") && step.run.includes("--push")
+    );
+    expect(preflight).toBeGreaterThan(-1);
+    expect(firstPush).toBeGreaterThan(-1);
+    expect(check.index).toBeLessThan(preflight);
+    expect(check.index).toBeLessThan(firstPush);
+  });
+});
