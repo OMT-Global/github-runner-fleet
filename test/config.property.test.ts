@@ -17,18 +17,18 @@ afterEach(() => {
 });
 
 describe("loadConfig property validation", () => {
-  test("rejects pool sizes below one", () => {
-    fc.assert(
-      fc.property(fc.integer({ max: 0 }), (size) => {
+  test("rejects pool sizes below one", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ max: 0 }), async (size) => {
         expect(() => loadPoolConfig({ size })).toThrow();
       }),
       propertyOptions
     );
   });
 
-  test("rejects non-integer pool sizes", () => {
-    fc.assert(
-      fc.property(fc.integer({ min: 1, max: 100 }), (size) => {
+  test("rejects non-integer pool sizes", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 100 }), async (size) => {
         expect(() => loadPoolConfig({ size: size + 0.5 })).toThrow();
       }),
       propertyOptions
@@ -49,13 +49,13 @@ describe("loadConfig property validation", () => {
     }
   );
 
-  test("keeps generated shell-safe labels and injects required labels once", () => {
-    fc.assert(
-      fc.property(
+  test("keeps generated shell-safe labels and injects required labels once", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.array(fc.stringMatching(/^[A-Za-z0-9._-]{1,16}$/), {
           maxLength: 8
         }),
-        (labels) => {
+        async (labels) => {
           const config = loadPoolConfig({
             visibility: "public",
             labels: ["synology", "shell-only", "public", ...labels]
@@ -88,14 +88,14 @@ describe("loadConfig property validation", () => {
     ).toThrow(/allowedRepositories must contain at least one repository/);
   });
 
-  test("rejects allow-lists when repository access is all", () => {
-    fc.assert(
-      fc.property(
+  test("rejects allow-lists when repository access is all", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.array(fc.stringMatching(/^example\/[A-Za-z0-9_.-]{1,16}$/), {
           minLength: 1,
           maxLength: 5
         }),
-        (allowedRepositories) => {
+        async (allowedRepositories) => {
           expect(() =>
             loadPoolConfig({
               repositoryAccess: "all",
@@ -108,12 +108,12 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("rejects selected repositories outside the pool organization", () => {
-    fc.assert(
-      fc.property(
+  test("rejects selected repositories outside the pool organization", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.stringMatching(/^[A-Za-z0-9_.-]{1,16}$/),
         fc.stringMatching(/^[A-Za-z0-9_.-]{1,16}$/),
-        (owner, repo) => {
+        async (owner, repo) => {
           fc.pre(owner !== "example");
 
           expect(() =>
@@ -141,9 +141,9 @@ describe("loadConfig property validation", () => {
     }
   );
 
-  test("rejects non-positive PID limits", () => {
-    fc.assert(
-      fc.property(fc.integer({ max: 0 }), (pidsLimit) => {
+  test("rejects non-positive PID limits", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ max: 0 }), async (pidsLimit) => {
         expect(() =>
           loadPoolConfig({
             resources: {
@@ -156,13 +156,13 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("accepts arbitrary non-empty non-placeholder memory strings", () => {
-    fc.assert(
-      fc.property(
+  test("accepts arbitrary non-empty non-placeholder memory strings", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc
           .string({ minLength: 1, maxLength: 32 })
           .filter((value) => !value.includes("\0") && !value.includes("${")),
-        (memory) => {
+        async (memory) => {
           const config = loadPoolConfig({
             resources: {
               memory

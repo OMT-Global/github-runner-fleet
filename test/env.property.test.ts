@@ -55,14 +55,14 @@ describe("loadDeploymentEnv property validation", () => {
     }
   );
 
-  test("rejects arbitrary unsupported boolean values for every boolean option", () => {
-    fc.assert(
-      fc.property(
+  test("rejects arbitrary unsupported boolean values for every boolean option", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.constantFrom(...booleanKeys),
         fc
           .string({ minLength: 1, maxLength: 24 })
           .filter((value) => !isSupportedBoolean(value) && !value.includes("\0")),
-        (key, value) => {
+        async (key, value) => {
           expect(() =>
             withEnv({ [key]: value }, () =>
               loadDeploymentEnv({
@@ -77,12 +77,12 @@ describe("loadDeploymentEnv property validation", () => {
     );
   });
 
-  test("strips any run of trailing slashes from the GitHub API URL", () => {
-    fc.assert(
-      fc.property(
+  test("strips any run of trailing slashes from the GitHub API URL", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.stringMatching(/^[A-Za-z0-9._~-]{1,24}$/),
         fc.integer({ min: 1, max: 8 }),
-        (segment, slashCount) => {
+        async (segment, slashCount) => {
           const baseUrl = `https://ghe.example.com/api/${segment}`;
           const env = withEnv(
             {
@@ -103,9 +103,9 @@ describe("loadDeploymentEnv property validation", () => {
     );
   });
 
-  test("expands home-relative Linux runner base directories", () => {
-    fc.assert(
-      fc.property(fc.stringMatching(/^[A-Za-z0-9._-]{1,24}$/), (segment) => {
+  test("expands home-relative Linux runner base directories", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.stringMatching(/^[A-Za-z0-9._-]{1,24}$/), async (segment) => {
         const env = withEnv(
           {
             LINUX_DOCKER_RUNNER_BASE_DIR: `~/${segment}`
@@ -124,11 +124,11 @@ describe("loadDeploymentEnv property validation", () => {
     );
   });
 
-  test("round-trips arbitrary non-empty compose project names", () => {
-    fc.assert(
-      fc.property(
+  test("round-trips arbitrary non-empty compose project names", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.string({ minLength: 1, maxLength: 40 }).filter((value) => !value.includes("\0")),
-        (composeProjectName) => {
+        async (composeProjectName) => {
           const env = withEnv({ COMPOSE_PROJECT_NAME: composeProjectName }, () =>
             loadDeploymentEnv({
               envPath: "/nonexistent/.env",
