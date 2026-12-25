@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import YAML from "yaml";
 import { afterEach, describe, expect, test } from "vitest";
 import { loadConfig } from "../src/lib/config.js";
@@ -35,26 +35,19 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("rejects pool keys containing control characters", () => {
-    fc.assert(
-      fc.property(fc.constantFrom("\0", "\n", "\r", "\t"), (badChar) => {
-        expect(() => loadPoolConfig({ key: `pool${badChar}name` })).toThrow();
-      }),
-      propertyOptions
-    );
-  });
+  test.each(["\0", "\n", "\r", "\t"])(
+    "rejects pool keys containing control characters: %j",
+    (badChar) => {
+      expect(() => loadPoolConfig({ key: `pool${badChar}name` })).toThrow();
+    }
+  );
 
-  test("rejects labels outside the shell-safe label pattern", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("", "bad label", "bad/label", "bad:label", "snowman-☃"),
-        (label) => {
-          expect(() => loadPoolConfig({ labels: ["shell-safe", label] })).toThrow();
-        }
-      ),
-      propertyOptions
-    );
-  });
+  test.each(["", "bad label", "bad/label", "bad:label", "snowman-☃"])(
+    "rejects labels outside the shell-safe label pattern: %j",
+    (label) => {
+      expect(() => loadPoolConfig({ labels: ["shell-safe", label] })).toThrow();
+    }
+  );
 
   test("keeps generated shell-safe labels and injects required labels once", () => {
     fc.assert(
@@ -77,32 +70,22 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("rejects malformed selected repository names", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("", "repo", "example/", "/repo", "example/repo/extra", "bad owner/repo"),
-        (repository) => {
-          expect(() =>
-            loadPoolConfig({
-              repositoryAccess: "selected",
-              allowedRepositories: [repository]
-            })
-          ).toThrow();
-        }
-      ),
-      propertyOptions
-    );
-  });
+  test.each(["", "repo", "example/", "/repo", "example/repo/extra", "bad owner/repo"])(
+    "rejects malformed selected repository names: %j",
+    (repository) => {
+      expect(() =>
+        loadPoolConfig({
+          repositoryAccess: "selected",
+          allowedRepositories: [repository]
+        })
+      ).toThrow();
+    }
+  );
 
   test("rejects selected repository access without repositories", () => {
-    fc.assert(
-      fc.property(fc.constant("selected" as const), (repositoryAccess) => {
-        expect(() =>
-          loadPoolConfig({ repositoryAccess, allowedRepositories: [] })
-        ).toThrow(/allowedRepositories must contain at least one repository/);
-      }),
-      propertyOptions
-    );
+    expect(() =>
+      loadPoolConfig({ repositoryAccess: "selected", allowedRepositories: [] })
+    ).toThrow(/allowedRepositories must contain at least one repository/);
   });
 
   test("rejects allow-lists when repository access is all", () => {
@@ -145,23 +128,18 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("rejects malformed CPU resource strings", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("", "abc", "-1", "1.", ".5", "1m", "1/2"),
-        (cpus) => {
-          expect(() =>
-            loadPoolConfig({
-              resources: {
-                cpus
-              }
-            })
-          ).toThrow();
-        }
-      ),
-      propertyOptions
-    );
-  });
+  test.each(["", "abc", "-1", "1.", ".5", "1m", "1/2"])(
+    "rejects malformed CPU resource strings: %j",
+    (cpus) => {
+      expect(() =>
+        loadPoolConfig({
+          resources: {
+            cpus
+          }
+        })
+      ).toThrow();
+    }
+  );
 
   test("rejects non-positive PID limits", () => {
     fc.assert(
@@ -198,21 +176,16 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("uses default interpolation values containing malformed placeholder text", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("${", "${NAME", "${NAME:", "${NAME:-", "${name}", "${NAME-default}"),
-        (defaultValue) => {
-          const config = loadPoolConfig({
-            runnerRoot: `/runners/${"${MISSING:-" + defaultValue + "}"}`
-          });
+  test.each(["${", "${NAME", "${NAME:", "${NAME:-", "${name}", "${NAME-default}"])(
+    "uses default interpolation values containing malformed placeholder text: %j",
+    (defaultValue) => {
+      const config = loadPoolConfig({
+        runnerRoot: `/runners/${"${MISSING:-" + defaultValue + "}"}`
+      });
 
-          expect(config.pools[0].runnerRoot).toBe(`/runners/${defaultValue}`);
-        }
-      ),
-      propertyOptions
-    );
-  });
+      expect(config.pools[0].runnerRoot).toBe(`/runners/${defaultValue}`);
+    }
+  );
 });
 
 function loadPoolConfig(poolOverrides: Record<string, unknown>) {

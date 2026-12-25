@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { loadDeploymentEnv } from "../src/lib/env.js";
 
@@ -19,45 +19,41 @@ const truthyValues = ["1", "true", "TRUE", " yes ", "On"];
 const falseyValues = ["0", "false", "FALSE", " no ", "Off"];
 
 describe("loadDeploymentEnv property validation", () => {
-  test("accepts supported truthy boolean spellings", () => {
-    fc.assert(
-      fc.property(fc.constantFrom(...truthyValues), (value) => {
-        const env = withEnv({ SYNOLOGY_SECURE: value }, () =>
+  test.each(truthyValues)(
+    "accepts supported truthy boolean spellings: %j",
+    (value) => {
+      const env = withEnv({ SYNOLOGY_SECURE: value }, () =>
+        loadDeploymentEnv({
+          envPath: "/nonexistent/.env",
+          requirePat: false
+        })
+      );
+
+      expect(env.synologySecure).toBe(true);
+      expect(env.raw.SYNOLOGY_SECURE).toBe("true");
+    }
+  );
+
+  test.each(falseyValues)(
+    "accepts supported falsey boolean spellings: %j",
+    (value) => {
+      const env = withEnv(
+        {
+          SYNOLOGY_SECURE: value,
+          SYNOLOGY_PORT: undefined
+        },
+        () =>
           loadDeploymentEnv({
             envPath: "/nonexistent/.env",
             requirePat: false
           })
-        );
+      );
 
-        expect(env.synologySecure).toBe(true);
-        expect(env.raw.SYNOLOGY_SECURE).toBe("true");
-      }),
-      propertyOptions
-    );
-  });
-
-  test("accepts supported falsey boolean spellings", () => {
-    fc.assert(
-      fc.property(fc.constantFrom(...falseyValues), (value) => {
-        const env = withEnv(
-          {
-            SYNOLOGY_SECURE: value,
-            SYNOLOGY_PORT: undefined
-          },
-          () =>
-            loadDeploymentEnv({
-              envPath: "/nonexistent/.env",
-              requirePat: false
-            })
-        );
-
-        expect(env.synologySecure).toBe(false);
-        expect(env.synologyPort).toBe("5000");
-        expect(env.raw.SYNOLOGY_SECURE).toBe("false");
-      }),
-      propertyOptions
-    );
-  });
+      expect(env.synologySecure).toBe(false);
+      expect(env.synologyPort).toBe("5000");
+      expect(env.raw.SYNOLOGY_SECURE).toBe("false");
+    }
+  );
 
   test("rejects arbitrary unsupported boolean values for every boolean option", () => {
     fc.assert(
