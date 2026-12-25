@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { loadDeploymentEnv } from "../src/lib/env.js";
 
@@ -19,54 +19,50 @@ const truthyValues = ["1", "true", "TRUE", " yes ", "On"];
 const falseyValues = ["0", "false", "FALSE", " no ", "Off"];
 
 describe("loadDeploymentEnv property validation", () => {
-  test("accepts supported truthy boolean spellings", () => {
-    fc.assert(
-      fc.property(fc.constantFrom(...truthyValues), (value) => {
-        const env = withEnv({ SYNOLOGY_SECURE: value }, () =>
+  test.each(truthyValues)(
+    "accepts supported truthy boolean spellings: %j",
+    (value) => {
+      const env = withEnv({ SYNOLOGY_SECURE: value }, () =>
+        loadDeploymentEnv({
+          envPath: "/nonexistent/.env",
+          requirePat: false
+        })
+      );
+
+      expect(env.synologySecure).toBe(true);
+      expect(env.raw.SYNOLOGY_SECURE).toBe("true");
+    }
+  );
+
+  test.each(falseyValues)(
+    "accepts supported falsey boolean spellings: %j",
+    (value) => {
+      const env = withEnv(
+        {
+          SYNOLOGY_SECURE: value,
+          SYNOLOGY_PORT: undefined
+        },
+        () =>
           loadDeploymentEnv({
             envPath: "/nonexistent/.env",
             requirePat: false
           })
-        );
+      );
 
-        expect(env.synologySecure).toBe(true);
-        expect(env.raw.SYNOLOGY_SECURE).toBe("true");
-      }),
-      propertyOptions
-    );
-  });
+      expect(env.synologySecure).toBe(false);
+      expect(env.synologyPort).toBe("5000");
+      expect(env.raw.SYNOLOGY_SECURE).toBe("false");
+    }
+  );
 
-  test("accepts supported falsey boolean spellings", () => {
-    fc.assert(
-      fc.property(fc.constantFrom(...falseyValues), (value) => {
-        const env = withEnv(
-          {
-            SYNOLOGY_SECURE: value,
-            SYNOLOGY_PORT: undefined
-          },
-          () =>
-            loadDeploymentEnv({
-              envPath: "/nonexistent/.env",
-              requirePat: false
-            })
-        );
-
-        expect(env.synologySecure).toBe(false);
-        expect(env.synologyPort).toBe("5000");
-        expect(env.raw.SYNOLOGY_SECURE).toBe("false");
-      }),
-      propertyOptions
-    );
-  });
-
-  test("rejects arbitrary unsupported boolean values for every boolean option", () => {
-    fc.assert(
-      fc.property(
+  test("rejects arbitrary unsupported boolean values for every boolean option", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.constantFrom(...booleanKeys),
         fc
           .string({ minLength: 1, maxLength: 24 })
           .filter((value) => !isSupportedBoolean(value) && !value.includes("\0")),
-        (key, value) => {
+        async (key, value) => {
           expect(() =>
             withEnv({ [key]: value }, () =>
               loadDeploymentEnv({
@@ -81,12 +77,12 @@ describe("loadDeploymentEnv property validation", () => {
     );
   });
 
-  test("strips any run of trailing slashes from the GitHub API URL", () => {
-    fc.assert(
-      fc.property(
+  test("strips any run of trailing slashes from the GitHub API URL", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.stringMatching(/^[A-Za-z0-9._~-]{1,24}$/),
         fc.integer({ min: 1, max: 8 }),
-        (segment, slashCount) => {
+        async (segment, slashCount) => {
           const baseUrl = `https://ghe.example.com/api/${segment}`;
           const env = withEnv(
             {
@@ -107,9 +103,9 @@ describe("loadDeploymentEnv property validation", () => {
     );
   });
 
-  test("expands home-relative Linux runner base directories", () => {
-    fc.assert(
-      fc.property(fc.stringMatching(/^[A-Za-z0-9._-]{1,24}$/), (segment) => {
+  test("expands home-relative Linux runner base directories", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.stringMatching(/^[A-Za-z0-9._-]{1,24}$/), async (segment) => {
         const env = withEnv(
           {
             LINUX_DOCKER_RUNNER_BASE_DIR: `~/${segment}`
@@ -128,11 +124,11 @@ describe("loadDeploymentEnv property validation", () => {
     );
   });
 
-  test("round-trips arbitrary non-empty compose project names", () => {
-    fc.assert(
-      fc.property(
+  test("round-trips arbitrary non-empty compose project names", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.string({ minLength: 1, maxLength: 40 }).filter((value) => !value.includes("\0")),
-        (composeProjectName) => {
+        async (composeProjectName) => {
           const env = withEnv({ COMPOSE_PROJECT_NAME: composeProjectName }, () =>
             loadDeploymentEnv({
               envPath: "/nonexistent/.env",
