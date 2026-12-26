@@ -5,6 +5,15 @@ explicit workflow dispatch from `main`. Release publication, image promotion and
 any rollout require their own operator authorization. Verify live deployments
 and access separately from image publication.
 
+## Preparing v0.2.4
+
+The 0.2.4 configuration targets Actions Runner 2.339.1 and adds a Docker API
+check in the job account before registration. A version in source is not proof
+of publication or deployment. Do not install from this configuration until the
+release image has passed verification on both Linux architectures. For a
+rollback, use the previously verified digest and matching configuration, not
+an unverified tag. Check the client freshness window before reinstalling.
+
 ## Published Linux image
 
 The [v0.2.3 release](https://github.com/OMT-Global/github-runner-fleet/releases/tag/v0.2.3)
