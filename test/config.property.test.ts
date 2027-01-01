@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import YAML from "yaml";
 import { afterEach, describe, expect, test } from "vitest";
 import { loadConfig } from "../src/lib/config.js";
@@ -17,52 +17,45 @@ afterEach(() => {
 });
 
 describe("loadConfig property validation", () => {
-  test("rejects pool sizes below one", () => {
-    fc.assert(
-      fc.property(fc.integer({ max: 0 }), (size) => {
+  test("rejects pool sizes below one", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ max: 0 }), async (size) => {
         expect(() => loadPoolConfig({ size })).toThrow();
       }),
       propertyOptions
     );
   });
 
-  test("rejects non-integer pool sizes", () => {
-    fc.assert(
-      fc.property(fc.integer({ min: 1, max: 100 }), (size) => {
+  test("rejects non-integer pool sizes", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 100 }), async (size) => {
         expect(() => loadPoolConfig({ size: size + 0.5 })).toThrow();
       }),
       propertyOptions
     );
   });
 
-  test("rejects pool keys containing control characters", () => {
-    fc.assert(
-      fc.property(fc.constantFrom("\0", "\n", "\r", "\t"), (badChar) => {
-        expect(() => loadPoolConfig({ key: `pool${badChar}name` })).toThrow();
-      }),
-      propertyOptions
-    );
-  });
+  test.each(["\0", "\n", "\r", "\t"])(
+    "rejects pool keys containing control characters: %j",
+    (badChar) => {
+      expect(() => loadPoolConfig({ key: `pool${badChar}name` })).toThrow();
+    }
+  );
 
-  test("rejects labels outside the shell-safe label pattern", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("", "bad label", "bad/label", "bad:label", "snowman-☃"),
-        (label) => {
-          expect(() => loadPoolConfig({ labels: ["shell-safe", label] })).toThrow();
-        }
-      ),
-      propertyOptions
-    );
-  });
+  test.each(["", "bad label", "bad/label", "bad:label", "snowman-☃"])(
+    "rejects labels outside the shell-safe label pattern: %j",
+    (label) => {
+      expect(() => loadPoolConfig({ labels: ["shell-safe", label] })).toThrow();
+    }
+  );
 
-  test("keeps generated shell-safe labels and injects required labels once", () => {
-    fc.assert(
-      fc.property(
+  test("keeps generated shell-safe labels and injects required labels once", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.array(fc.stringMatching(/^[A-Za-z0-9._-]{1,16}$/), {
           maxLength: 8
         }),
-        (labels) => {
+        async (labels) => {
           const config = loadPoolConfig({
             visibility: "public",
             labels: ["synology", "shell-only", "public", ...labels]
@@ -77,42 +70,32 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("rejects malformed selected repository names", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("", "repo", "example/", "/repo", "example/repo/extra", "bad owner/repo"),
-        (repository) => {
-          expect(() =>
-            loadPoolConfig({
-              repositoryAccess: "selected",
-              allowedRepositories: [repository]
-            })
-          ).toThrow();
-        }
-      ),
-      propertyOptions
-    );
-  });
+  test.each(["", "repo", "example/", "/repo", "example/repo/extra", "bad owner/repo"])(
+    "rejects malformed selected repository names: %j",
+    (repository) => {
+      expect(() =>
+        loadPoolConfig({
+          repositoryAccess: "selected",
+          allowedRepositories: [repository]
+        })
+      ).toThrow();
+    }
+  );
 
   test("rejects selected repository access without repositories", () => {
-    fc.assert(
-      fc.property(fc.constant("selected" as const), (repositoryAccess) => {
-        expect(() =>
-          loadPoolConfig({ repositoryAccess, allowedRepositories: [] })
-        ).toThrow(/allowedRepositories must contain at least one repository/);
-      }),
-      propertyOptions
-    );
+    expect(() =>
+      loadPoolConfig({ repositoryAccess: "selected", allowedRepositories: [] })
+    ).toThrow(/allowedRepositories must contain at least one repository/);
   });
 
-  test("rejects allow-lists when repository access is all", () => {
-    fc.assert(
-      fc.property(
+  test("rejects allow-lists when repository access is all", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.array(fc.stringMatching(/^example\/[A-Za-z0-9_.-]{1,16}$/), {
           minLength: 1,
           maxLength: 5
         }),
-        (allowedRepositories) => {
+        async (allowedRepositories) => {
           expect(() =>
             loadPoolConfig({
               repositoryAccess: "all",
@@ -125,12 +108,12 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("rejects selected repositories outside the pool organization", () => {
-    fc.assert(
-      fc.property(
+  test("rejects selected repositories outside the pool organization", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.stringMatching(/^[A-Za-z0-9_.-]{1,16}$/),
         fc.stringMatching(/^[A-Za-z0-9_.-]{1,16}$/),
-        (owner, repo) => {
+        async (owner, repo) => {
           fc.pre(owner !== "example");
 
           expect(() =>
@@ -145,27 +128,22 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("rejects malformed CPU resource strings", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("", "abc", "-1", "1.", ".5", "1m", "1/2"),
-        (cpus) => {
-          expect(() =>
-            loadPoolConfig({
-              resources: {
-                cpus
-              }
-            })
-          ).toThrow();
-        }
-      ),
-      propertyOptions
-    );
-  });
+  test.each(["", "abc", "-1", "1.", ".5", "1m", "1/2"])(
+    "rejects malformed CPU resource strings: %j",
+    (cpus) => {
+      expect(() =>
+        loadPoolConfig({
+          resources: {
+            cpus
+          }
+        })
+      ).toThrow();
+    }
+  );
 
-  test("rejects non-positive PID limits", () => {
-    fc.assert(
-      fc.property(fc.integer({ max: 0 }), (pidsLimit) => {
+  test("rejects non-positive PID limits", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ max: 0 }), async (pidsLimit) => {
         expect(() =>
           loadPoolConfig({
             resources: {
@@ -178,13 +156,13 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("accepts arbitrary non-empty non-placeholder memory strings", () => {
-    fc.assert(
-      fc.property(
+  test("accepts arbitrary non-empty non-placeholder memory strings", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc
           .string({ minLength: 1, maxLength: 32 })
           .filter((value) => !value.includes("\0") && !value.includes("${")),
-        (memory) => {
+        async (memory) => {
           const config = loadPoolConfig({
             resources: {
               memory
@@ -198,21 +176,16 @@ describe("loadConfig property validation", () => {
     );
   });
 
-  test("uses default interpolation values containing malformed placeholder text", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("${", "${NAME", "${NAME:", "${NAME:-", "${name}", "${NAME-default}"),
-        (defaultValue) => {
-          const config = loadPoolConfig({
-            runnerRoot: `/runners/${"${MISSING:-" + defaultValue + "}"}`
-          });
+  test.each(["${", "${NAME", "${NAME:", "${NAME:-", "${name}", "${NAME-default}"])(
+    "uses default interpolation values containing malformed placeholder text: %j",
+    (defaultValue) => {
+      const config = loadPoolConfig({
+        runnerRoot: `/runners/${"${MISSING:-" + defaultValue + "}"}`
+      });
 
-          expect(config.pools[0].runnerRoot).toBe(`/runners/${defaultValue}`);
-        }
-      ),
-      propertyOptions
-    );
-  });
+      expect(config.pools[0].runnerRoot).toBe(`/runners/${defaultValue}`);
+    }
+  );
 });
 
 function loadPoolConfig(poolOverrides: Record<string, unknown>) {
