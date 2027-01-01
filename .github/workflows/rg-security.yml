@@ -37,6 +37,9 @@ jobs:
     name: rg-security
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Run full CodeQL analysis so PR line ranges do not filter the file-level OSV report.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
