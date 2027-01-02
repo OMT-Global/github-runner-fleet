@@ -68,8 +68,8 @@
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "4.1.4",
     "fast-check": "^4.11.0",
-    "tsx": "^4.23.16",
-    "typescript": "^5.9.3",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
     "vitest": "^4.1.4"
   },
   "pnpm": {
@@ -80,6 +80,13 @@
       "brace-expansion": "5.0.9",
       "qs": "6.15.3",
       "@babel/core": "7.29.7"
+    },
+    "packageExtensions": {
+      "@stryker-mutator/core@9.6.1": {
+        "dependencies": {
+          "typescript": "5.9.3"
+        }
+      }
     }
   }
 }
